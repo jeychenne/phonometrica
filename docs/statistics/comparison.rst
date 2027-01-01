@@ -64,11 +64,13 @@ Comparison of REML fits
 
 Gaussian mixed models are estimated by :ref:`REML <stat-maximum-likelihood-and-reml>` by default, but REML fits can only be
 compared if the models have the same fixed effects. If this is not the case, Phonometrica refits the models by maximum
-likelihood for the comparison, like the function ``anova()`` of ``lme4``, and displays a note to this effect. The
-original models are not modified, and you should still report the REML fit of the model that you retain.
+likelihood for the comparison, like the function ``anova()`` of ``lme4``, and displays a note to this effect. Since this can take
+as long as the original fits, you are asked to confirm first. The new fits are kept until you close the analysis, so that
+the models are only refitted once. The original models are not modified, and you should still report the REML fit of the model
+that you retain.
 
-A model that was loaded from a saved analysis cannot be refitted automatically. In this case, fit it again with maximum
-likelihood.
+A mixed model that was loaded from a saved analysis can only be refitted automatically if its data table is still available, and a
+GAM that was loaded from a saved analysis cannot be. In these cases, fit the model again with maximum likelihood.
 
 .. _compare-gams:
 
@@ -78,7 +80,7 @@ Comparison of GAMs
 Models with smooth terms are compared on the basis of their ML scores, like the function ``compareML()`` of the R package
 ``itsadug`` (Wieling, 2018; Sóskuthy, 2021). As with AIC, the lower the score, the better the model. The test statistic is twice
 the difference between the two scores. Models that were fitted with another method are refitted by ML for the comparison, as
-described above.
+described above: models with different fixed effects should not be compared on the basis of REML fits (Sóskuthy, 2017).
 
 There is no test if the two models have the same number of degrees of freedom or if the simpler one has the lower score, in which
 case the model with the lower score is preferred. The models are not tested either if they are not nested, or if their

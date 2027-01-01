@@ -582,7 +582,7 @@ static bool can_refit_ml(const Model &m)
 }
 
 // The same model fitted by ML (from the data and design stored with the fit).
-static Model refit_ml(const Model &m)
+static Model refit_ml(const Model &m, FittingCallback progress)
 {
 	std::vector<GroupingInfo> groups;
 	for (intptr_t g = 0; g < m.random_effects.size(); g++)
@@ -598,8 +598,8 @@ static Model refit_ml(const Model &m)
 		gi.Z_design = re.Z_design;
 		groups.push_back(std::move(gi));
 	}
-	Model r = mixed_model(m.y, m.X, groups, Family::gaussian(), nullptr, nullptr, &m.coef_names, 200, m.offset,
-	                      nullptr, Method::ML);
+	Model r = mixed_model(m.y, m.X, groups, Family::gaussian(), std::move(progress), nullptr, &m.coef_names, 200,
+	                      m.offset, nullptr, Method::ML);
 	r.formula = m.formula;
 	r.label = m.label;
 	r.coef_names = m.coef_names;
@@ -738,6 +738,141 @@ bool AnovaResult::has_tests() const
 	return std::any_of(pairs.begin(), pairs.end(), [](const AnovaPair &p) { return p.status == LrtStatus::Tested; });
 }
 
+// Whether two models are compared by their ML scores (see plan_refits).
+static bool score_pair(const Model &a, const Model &b)
+{
+	return score_model(a) && score_model(b) && (a.has_smooth_terms() || b.has_smooth_terms())
+	       && a.family == b.family && a.link == b.link;
+}
+
+// The models that a comparison needs fitted by ML, and why.
+struct RefitPlan
+{
+	std::vector<int> mixed, gams;     // positions of the REML mixed models, and of the GAMs fitted by REML or GCV
+	bool coded_differently = false;   // mixed models: the same terms with other contrasts
+	bool same_fixed_reml = false;     // REML mixed models with the same fixed effects: compared by their REML criteria
+	std::vector<char> scored;         // models compared by their ML scores
+};
+
+// Throws if a model that must be fitted by ML cannot be. `comparable`: false when nothing is compared, hence nothing
+// fitted.
+static RefitPlan plan_refits(const std::vector<const Model *> &models, const std::vector<int> &lbl, bool comparable)
+{
+	RefitPlan plan;
+
+	// REML fits (audit A3a-F4). ML and REML log-likelihoods are not on the
+	// same scale, and REML criteria of models whose fixed effects differ are
+	// not comparable either (the "restriction" depends on X: each REML
+	// criterion is the likelihood of a different transformed dataset). A set
+	// of REML fits with the same fixed effects is compared by its REML
+	// criteria, which is valid (and is what comparing random-effects
+	// structures by REML means). Otherwise every REML fit is refitted by ML,
+	// and the comparison is made on the ML fits. (lme4's anova() refits every
+	// REML fit by default, with the message "refitting model(s) with ML
+	// (instead of REML)", also when the fixed effects are the same;
+	// Phonometrica refits only when they differ.)
+	//
+	// GAMs are not concerned: their method is the criterion that selected
+	// the smoothing parameters (REML by default since audit A4-F4, or GCV),
+	// and their log-likelihood is the ordinary one at the penalized fit,
+	// whatever the criterion; they are compared as ML fits, as GAMs fitted
+	// by GCV were.
+	auto restricted = [&](size_t i) { return models[i]->method == Method::REML && models[i]->smooth_terms.empty(); };
+	if (comparable)
+	{
+		int n_ml = 0, n_reml = 0;
+		for (size_t i = 0; i < models.size(); i++) {
+			if (restricted(i)) n_reml++;
+			else n_ml++;
+		}
+		bool refit = n_ml > 0 && n_reml > 0;
+		if (n_reml > 0 && !refit)
+		{
+			// All-REML set: are the fixed effects identical across models?
+			auto first_formula = Formula::parse(models[0]->formula);
+			for (size_t i = 1; i < models.size() && !refit; i++) {
+				auto fi = Formula::parse(models[i]->formula);
+				bool same_fixed = (first_formula.intercept == fi.intercept)
+				                  && (first_formula.fixed.size() == fi.fixed.size())
+				                  && fixed_terms_subset(first_formula.fixed, fi.fixed)
+				                  && fixed_terms_subset(fi.fixed, first_formula.fixed);
+				// The same terms with other contrasts: the design is X T, and the REML
+				// criterion changes by the constant log |det T|.
+				if (same_fixed && !same_contrasts(*models[0], *models[i])) plan.coded_differently = true;
+				if (!same_fixed || plan.coded_differently) refit = true;
+			}
+		}
+		plan.same_fixed_reml = n_reml > 0 && !refit;
+		for (size_t i = 0; refit && i < models.size(); i++)
+		{
+			if (!restricted(i)) continue;
+			if (!models[i]->ml_refit && !can_refit_ml(*models[i]))
+			{
+				throw error("Model % was fitted by restricted maximum likelihood (REML), and REML criteria cannot "
+				            "be compared between models whose %, nor with maximum-likelihood "
+				            "fits. It cannot be refitted by ML here because its data are not stored with it (a "
+				            "model loaded from a saved analysis): refit it with fit_method = \"ML\" (in the "
+				            "analysis view: Maximum likelihood) and compare again.", lbl[i],
+				            plan.coded_differently ? "factors are coded by different contrasts" : "fixed effects differ");
+			}
+			plan.mixed.push_back((int) i);
+		}
+	}
+
+	// Models compared by their ML scores (fix batch 28): pairs of models
+	// without random effects (1 | g), of the same family, at least one of them
+	// with smooth terms. Their GAMs whose smoothing parameters were selected by
+	// REML or GCV are refitted by ML (never compared by REML scores: the REML
+	// criteria of models whose unpenalized parts differ are not comparable,
+	// and their difference rejected a true null hypothesis in most simulations
+	// of Sóskuthy 2021).
+	plan.scored.assign(models.size(), 0);
+	for (size_t i = 0; i < models.size(); i++)
+		for (size_t j = i + 1; j < models.size(); j++)
+			if (score_pair(*models[i], *models[j])) plan.scored[i] = plan.scored[j] = 1;
+	for (size_t i = 0; comparable && i < models.size(); i++)
+	{
+		const Model &m = *models[i];
+		if (!plan.scored[i] || !m.has_smooth_terms() || m.smoothing_by_ml()) continue;
+		if (!m.ml_refit && (!m.gam_refit || m.y.size() != m.nobs || m.X.ndim() != 2 || m.X.nrow() != m.nobs))
+		{
+			throw error("Model % selected its smoothing parameters by %, and models with smooth terms are compared by "
+			            "their ML scores. It cannot be refitted by ML here because the penalties of its smooths are not "
+			            "stored with it (a model loaded from a saved analysis): refit it with fit_method = \"ML\" (in "
+			            "the analysis view: ML) and compare again.", lbl[i], m.fit_method_name());
+		}
+		plan.gams.push_back((int) i);
+	}
+	return plan;
+}
+
+const Model &ml_refit_for_comparison(const Model &m, FittingCallback progress)
+{
+	if (!m.ml_refit)
+	{
+		m.ml_refit = std::make_shared<const Model>(m.has_smooth_terms() ? refit_gam_ml(m, std::move(progress))
+		                                                                : refit_ml(m, std::move(progress)));
+	}
+	return *m.ml_refit;
+}
+
+std::vector<int> models_to_refit(const std::vector<const Model *> &models, const std::vector<int> &labels)
+{
+	std::vector<int> out;
+	if (models.size() < 2) return out;
+	for (auto *m : models)
+		if (m->is_bayesian()) return out;
+	const std::vector<int> lbl = display_labels(models.size(), labels);
+	std::vector<String> ignored;
+	const bool comparable = check_same_response(models, ignored) && data_difference(models, lbl).empty();
+	const RefitPlan plan = plan_refits(models, lbl, comparable);
+	for (auto *list : {&plan.mixed, &plan.gams})
+		for (int i : *list)
+			if (!models[(size_t) i]->ml_refit) out.push_back(i);
+	std::sort(out.begin(), out.end());
+	return out;
+}
+
 AnovaResult anova_compare(const std::vector<const Model *> &models,
                           const std::vector<int> &labels)
 {
@@ -766,134 +901,49 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 		if (!result.same_data) result.warnings.push_back(result.data_message);
 	}
 
-	// REML fits (audit A3a-F4). ML and REML log-likelihoods are not on the
-	// same scale, and REML criteria of models whose fixed effects differ are
-	// not comparable either (the "restriction" depends on X: each REML
-	// criterion is the likelihood of a different transformed dataset). A set
-	// of REML fits with the same fixed effects is compared by its REML
-	// criteria, which is valid (and is what comparing random-effects
-	// structures by REML means). Otherwise every REML fit is refitted by ML,
-	// and the comparison is made on the ML fits. (lme4's anova() refits every
-	// REML fit by default, with the message "refitting model(s) with ML
-	// (instead of REML)", also when the fixed effects are the same;
-	// Phonometrica refits only when they differ.)
-	//
-	// GAMs are not concerned: their method is the criterion that selected
-	// the smoothing parameters (REML by default since audit A4-F4, or GCV),
-	// and their log-likelihood is the ordinary one at the penalized fit,
-	// whatever the criterion; they are compared as ML fits, as GAMs fitted
-	// by GCV were.
-	std::vector<Model> refits;
-	refits.reserve(models.size());
+	// Models fitted by REML or GCV that must be fitted by ML to be compared.
+	const RefitPlan plan = plan_refits(models, lbl, result.comparable());
+	const std::vector<char> &scored = plan.scored;
 	std::vector<const Model *> use = models;
-	auto restricted = [&](size_t i) { return models[i]->method == Method::REML && models[i]->smooth_terms.empty(); };
-	if (result.comparable())
-	{
-		int n_ml = 0, n_reml = 0;
-		for (size_t i = 0; i < models.size(); i++) {
-			if (restricted(i)) n_reml++;
-			else n_ml++;
-		}
-		bool refit = n_ml > 0 && n_reml > 0, coded_differently = false;
-		if (n_reml > 0 && !refit)
-		{
-			// All-REML set: are the fixed effects identical across models?
-			auto first_formula = Formula::parse(models[0]->formula);
-			for (size_t i = 1; i < models.size() && !refit; i++) {
-				auto fi = Formula::parse(models[i]->formula);
-				bool same_fixed = (first_formula.intercept == fi.intercept)
-				                  && (first_formula.fixed.size() == fi.fixed.size())
-				                  && fixed_terms_subset(first_formula.fixed, fi.fixed)
-				                  && fixed_terms_subset(fi.fixed, first_formula.fixed);
-				// The same terms with other contrasts: the design is X T, and the REML
-				// criterion changes by the constant log |det T|.
-				if (same_fixed && !same_contrasts(*models[0], *models[i])) coded_differently = true;
-				if (!same_fixed || coded_differently) refit = true;
-			}
-		}
-		if (refit)
-		{
-			std::string which;
-			for (size_t i = 0; i < models.size(); i++)
-			{
-				if (!restricted(i)) continue;
-				const Model &m = *models[i];
-				if (!can_refit_ml(m))
-				{
-					throw error("Model % was fitted by restricted maximum likelihood (REML), and REML criteria cannot "
-					            "be compared between models whose %, nor with maximum-likelihood "
-					            "fits. It cannot be refitted by ML here because its data are not stored with it (a "
-					            "model loaded from a saved analysis): refit it with fit_method = \"ML\" (in the "
-					            "analysis view: Maximum likelihood) and compare again.", lbl[i],
-					            coded_differently ? "factors are coded by different contrasts" : "fixed effects differ");
-				}
-				refits.push_back(refit_ml(m));
-				use[i] = &refits.back();
-				if (!which.empty()) which += ", ";
-				which += std::to_string(lbl[i]);
-			}
-			const bool several = which.find(',') != std::string::npos;
-			result.notes.push_back(String(("Model" + std::string(several ? "s " : " ") + which + (several ? " were" : " was")
-				+ " fitted by restricted maximum likelihood (REML) and " + (several ? "were" : "was")
-				+ " refitted by maximum likelihood (ML) for this comparison, as lme4's anova() does: REML criteria "
-				+ (coded_differently ? "are not comparable between models whose factors are coded by different contrasts"
-				                     : "are not comparable between models whose fixed effects differ")
-				+ ", nor with ML log-likelihoods. The table shows the ML fits; the models themselves are unchanged.").c_str()));
-		}
-		else if (n_reml > 0)
-		{
-			result.notes.push_back(String("The models were fitted by restricted maximum likelihood (REML) and have the "
-			                              "same fixed effects: they are compared by their REML criteria."));
-		}
-	}
-
-	// Models compared by their ML scores (fix batch 28): pairs of models
-	// without random effects (1 | g), of the same family, at least one of them
-	// with smooth terms. Their GAMs whose smoothing parameters were selected by
-	// REML or GCV are refitted by ML (never compared by REML scores: the REML
-	// criteria of models whose unpenalized parts differ are not comparable,
-	// and their difference rejected a true null hypothesis in most simulations
-	// of Sóskuthy 2021).
-	auto score_pair = [&](size_t i, size_t j) {
-		const Model &a = *models[i], &b = *models[j];
-		return score_model(a) && score_model(b) && (a.has_smooth_terms() || b.has_smooth_terms())
-		       && a.family == b.family && a.link == b.link;
-	};
-	std::vector<char> scored(models.size(), 0);
-	for (size_t i = 0; i < models.size(); i++)
-		for (size_t j = i + 1; j < models.size(); j++)
-			if (score_pair(i, j)) scored[i] = scored[j] = 1;
-	if (result.comparable())
+	if (!plan.mixed.empty())
 	{
 		std::vector<int> which;
-		std::string criteria;
+		for (int i : plan.mixed)
+		{
+			use[(size_t) i] = &ml_refit_for_comparison(*models[(size_t) i]);
+			which.push_back(lbl[(size_t) i]);
+		}
+		const bool several = which.size() > 1;
+		result.notes.push_back(String((name_models(which) + (several ? " were" : " was")
+			+ " fitted by restricted maximum likelihood (REML) and " + (several ? "were" : "was")
+			+ " refitted by maximum likelihood (ML) for this comparison, as lme4's anova() does: REML criteria "
+			+ (plan.coded_differently ? "are not comparable between models whose factors are coded by different contrasts"
+			                          : "are not comparable between models whose fixed effects differ")
+			+ ", nor with ML log-likelihoods. The table shows the ML fits; the models themselves are unchanged.").c_str()));
+	}
+	else if (plan.same_fixed_reml)
+	{
+		result.notes.push_back(String("The models were fitted by restricted maximum likelihood (REML) and have the "
+		                              "same fixed effects: they are compared by their REML criteria."));
+	}
+	if (!plan.gams.empty())
+	{
+		std::vector<int> which;
 		bool reml = false, gcv = false;
-		for (size_t i = 0; i < models.size(); i++)
+		for (int i : plan.gams)
 		{
-			const Model &m = *models[i];
-			if (!scored[i] || !m.has_smooth_terms() || m.smoothing_by_ml()) continue;
-			if (!m.gam_refit || m.y.size() != m.nobs || m.X.ndim() != 2 || m.X.nrow() != m.nobs)
-			{
-				throw error("Model % selected its smoothing parameters by %, and models with smooth terms are compared by "
-				            "their ML scores. It cannot be refitted by ML here because the penalties of its smooths are not "
-				            "stored with it (a model loaded from a saved analysis): refit it with fit_method = \"ML\" (in "
-				            "the analysis view: ML) and compare again.", lbl[i], m.fit_method_name());
-			}
+			const Model &m = *models[(size_t) i];
 			(m.smoothing_by_gcv() ? gcv : reml) = true;
-			refits.push_back(refit_gam_ml(m));
-			use[i] = &refits.back();
-			which.push_back(lbl[i]);
+			use[(size_t) i] = &ml_refit_for_comparison(m);
+			which.push_back(lbl[(size_t) i]);
 		}
-		if (!which.empty())
-		{
-			const bool several = which.size() > 1;
-			criteria = reml && gcv ? "REML or GCV" : (reml ? "REML" : "GCV");
-			result.notes.push_back(String((name_models(which) + (several ? " were" : " was")
-				+ " fitted with smoothing parameters selected by " + criteria + " and " + (several ? "were" : "was")
-				+ " refitted by ML for this comparison: models with smooth terms are compared by their ML scores, which "
-				  "are comparable between models whose fixed effects differ, as itsadug's compareML does with models "
-				  "fitted by ML. The table shows the ML fits; the models themselves are unchanged.").c_str()));
-		}
+		const bool several = which.size() > 1;
+		const std::string criteria = reml && gcv ? "REML or GCV" : (reml ? "REML" : "GCV");
+		result.notes.push_back(String((name_models(which) + (several ? " were" : " was")
+			+ " fitted with smoothing parameters selected by " + criteria + " and " + (several ? "were" : "was")
+			+ " refitted by ML for this comparison: models with smooth terms are compared by their ML scores"
+			+ (reml ? ", since REML scores are not comparable between models whose fixed effects differ (Sóskuthy, 2017)" : "")
+			+ ". The table shows the ML fits; the models themselves are unchanged.").c_str()));
 	}
 
 	// ── Order: number of parameters, then log-likelihood ─────────────
@@ -1011,7 +1061,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 					}
 					return LrtStatus::DifferentFamilies;
 				}
-				if (score_pair((size_t) order[i], (size_t) order[j]))
+				if (score_pair(oa, ob))
 				{
 					// ML scores (see "ML scores of models with smooth terms").
 					pair.ml_scores = true;
@@ -1224,13 +1274,13 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	                    "version): fit it again to compare it.");
 	if (!score_equal_df.empty())
 		result.notes.push_back(String(score_equal_df.text + " have the same degrees of freedom (smoothing parameters and "
-			"unpenalized coefficients): no test is given, as in itsadug's compareML. The model with the lower ML score "
+			"unpenalized coefficients): no test is given. The model with the lower ML score "
 			"fits better."));
 	if (!score_worse.empty())
 		result.notes.push_back(String(score_worse.text + ": the larger model has the worse (higher) ML score, so the "
-			"simpler model is preferred and no test is given, as in itsadug's compareML."));
+			"simpler model is preferred and no test is given."));
 	if (score_tested)
-		result.notes.push_back(String("Models with smooth terms are tested on their ML scores, as itsadug's compareML does: "
+		result.notes.push_back(String("Models with smooth terms are tested on their ML scores: "
 			"chi-square on twice the difference of the scores (the negative log marginal likelihoods of the ML fits), with "
 			"as many degrees of freedom as the larger model has more smoothing parameters and unpenalized coefficients. The "
 			"test is approximate, and conservative when a smooth term of the larger model is penalized to its null space "

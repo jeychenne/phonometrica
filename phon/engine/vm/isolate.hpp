@@ -365,6 +365,8 @@ public:
 	// hook disables it. The hook runs on the script's thread, in the middle of the run:
 	// it must not run scripts on this Isolate nor throw.
 	void set_yield_hook(std::function<void()> hook, int interval_ms);
+	// Called by a native before a long computation: the host runs now, so that the text printed so far is shown.
+	void yield_now();
 
 	// --- exit() of a script ---
 

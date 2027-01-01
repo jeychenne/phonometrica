@@ -903,6 +903,11 @@ struct Model
 	// analysis has none.
 	std::shared_ptr<const GamRefit> gam_refit;
 
+	// The same model fitted by ML for a comparison (ml_refit_for_comparison in
+	// model_comparison.hpp), kept so that it is fitted once per session.
+	// Not saved.
+	mutable std::shared_ptr<const Model> ml_refit;
+
 	// ---- AR(1) residuals (Gaussian GAMs) ----
 	// `ar.rho` is the value used for the fit (estimated if ar.estimate).
 	// `ar_starts` lists the 0-based observation indices (in fitting order)

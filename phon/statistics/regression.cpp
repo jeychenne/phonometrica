@@ -8539,7 +8539,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	return model;
 }
 
-Model refit_gam_ml(const Model &m)
+Model refit_gam_ml(const Model &m, FittingCallback progress)
 {
 	if (!m.gam_refit)
 		throw error("This GAM cannot be refitted by ML here: the penalties of its smooth terms are not stored with it (a "
@@ -8551,7 +8551,7 @@ Model refit_gam_ml(const Model &m)
 	Model r;
 	if (m.family == "gaussian")
 	{
-		r = penalized_lm(m.y, m.X, g.n_parametric, g.ranges, nullptr, m.offset, Method::ML, m.has_ar() ? m.ar.rho : 0.0,
+		r = penalized_lm(m.y, m.X, g.n_parametric, g.ranges, std::move(progress), m.offset, Method::ML, m.has_ar() ? m.ar.rho : 0.0,
 		                 m.ar_starts);
 		if (m.has_ar())
 		{
@@ -8567,8 +8567,8 @@ Model refit_gam_ml(const Model &m)
 	}
 	else
 	{
-		r = penalized_glm(m.y, m.X, Family::from_name(m.family), g.n_parametric, g.ranges, nullptr, 50, m.offset,
-		                  Method::ML);
+		r = penalized_glm(m.y, m.X, Family::from_name(m.family), g.n_parametric, g.ranges, std::move(progress), 50,
+		                  m.offset, Method::ML);
 	}
 	r.formula = m.formula;
 	r.label = m.label;

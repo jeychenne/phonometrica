@@ -11,6 +11,8 @@
 //    and the Comparison tab names the right model.
 //  - Audit A6-F3, F8: the tab shows no likelihood ratio test for GAMs, and no difference, test or Bayes factor for
 //    models fitted to different rows.
+//  - REML fits that must be fitted by ML to be compared: the view asks before (once per model), the user can decline, and
+//    a model loaded from a saved analysis, which cannot be refitted, gives a message.
 //  - The fields added for these comparisons survive a save and reload, and reloaded models compare as they did before
 //    the save. A file without them opens: its LOO-IC, computed with a wrong Pareto k, is dropped.
 
@@ -39,6 +41,7 @@
 #include <phon/application/settings.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/model_report.hpp>
+#include <phon/gui/theme/theme.hpp>
 #include <phon/utils/file_system.hpp>
 
 using namespace phonometrica;
@@ -67,9 +70,32 @@ static bool contains(const std::vector<String> &messages, const char *what)
 	return false;
 }
 
-// The text of the Comparison tab for all the models of an analysis.
-static QString comparison_tab(AnalysisView &view)
+// The message boxes shown by the last comparison: the question asked before a refit by ML, and the others.
+static int g_questions = 0;
+static QStringList g_messages;
+
+// The text of the Comparison tab for all the models of an analysis. The question asked before a refit by ML is answered
+// by `accept`.
+static QString comparison_tab(AnalysisView &view, bool accept = true)
 {
+	g_questions = 0;
+	g_messages.clear();
+	QTimer watch;
+	watch.setInterval(10);
+	QObject::connect(&watch, &QTimer::timeout, [&]() {
+		auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+		if (!box) return;
+		if (box->objectName() == QStringLiteral("comparisonRefit"))
+		{
+			g_questions++;
+			if (!accept) { box->button(QMessageBox::Cancel)->click(); return; }
+			for (auto *b : box->buttons())
+				if (box->buttonRole(b) == QMessageBox::AcceptRole) { b->click(); return; }
+		}
+		g_messages << box->text();
+		box->reject();
+	});
+	watch.start();
 	for (auto *b : view.findChildren<QPushButton *>())
 		if (b->text() == QStringLiteral("Compare…")) b->click();
 	auto *text = view.findChild<QPlainTextEdit *>(QStringLiteral("comparisonText"));
@@ -253,6 +279,55 @@ int main(int argc, char **argv)
 		      && text.contains(QStringLiteral("ML score")) && text.contains(QStringLiteral("tested on their ML scores"))
 		      && text.contains(QStringLiteral("refitted by ML for this comparison")) && text.contains(QStringLiteral("7.11")),
 		      "GAMs: the test of ML scores, the scores, a note on the refit, the EDF of the ML fit as number of parameters");
+
+		// The refit by ML: asked once, kept with the model, and not repeated.
+		check(g_questions == 1 && g_messages.isEmpty(), "the view asks before it refits the GAM by ML");
+		const auto *kept = gams->model(1).ml_refit.get();
+		check(kept && !gams->model(0).ml_refit, "the ML fit is kept with the GAM, and the linear model is not refitted");
+		const QString again = comparison_tab(view);
+		check(g_questions == 0 && again == text && gams->model(1).ml_refit.get() == kept, "compared again: no question and no refit");
+		emit Theme::instance().themeChanged();
+		check(gams->model(1).ml_refit.get() == kept && view.findChild<QPlainTextEdit *>(QStringLiteral("comparisonText"))->toPlainText() == text,
+		      "the theme changes: the comparison is drawn again without a refit");
+		gams->refit(1);
+		check(!gams->model(1).ml_refit, "a GAM that is refitted loses its ML fit");
+		emit Theme::instance().themeChanged();
+		check(!gams->model(1).ml_refit && view.findChild<QPlainTextEdit *>(QStringLiteral("comparisonText"))->toPlainText().isEmpty(),
+		      "the theme changes after that: the comparison is cleared rather than refitted");
+		check(comparison_tab(view, false).isEmpty() && g_questions == 1 && !gams->model(1).ml_refit, "the user declines: no comparison, no refit");
+
+		// Mixed models: refitted only if their fixed effects differ.
+		auto mixed = Handle<Analysis>::make(nullptr, data);
+		mixed->fit("y ~ z + (1 | g)");
+		mixed->fit("y ~ 1 + (1 | g)");
+		AnalysisView view_mixed(mixed);
+		check(comparison_tab(view_mixed).contains(QStringLiteral("refitted by maximum likelihood")) && g_questions == 1
+		      && mixed->model(0).ml_refit && mixed->model(1).ml_refit, "REML mixed models with different fixed effects: one question for both");
+		auto same_fixed = Handle<Analysis>::make(nullptr, data);
+		same_fixed->fit("y ~ z1 + (1 | g)");
+		same_fixed->fit("y ~ z1 + (1 + z1 | g)");
+		AnalysisView view_same(same_fixed);
+		check(comparison_tab(view_same).contains(QStringLiteral("compared by their REML criteria")) && g_questions == 0,
+		      "REML mixed models with the same fixed effects: no question");
+
+		// Loaded from a saved analysis, a GAM cannot be refitted: a message, where the error ended the application. A mixed
+		// model can be: its design is built again from the data table.
+		for (auto &saved : {gams, mixed})
+		{
+			QTemporaryDir tmp;
+			const QString path = QDir(tmp.path()).filePath(QStringLiteral("refit.phon-analysis"));
+			saved->write_recovery_copy(String(path.toUtf8().constData()));
+			auto loaded = Handle<Analysis>::make(nullptr, String(path.toUtf8().constData()));
+			loaded->open();
+			AnalysisView view_loaded(loaded);
+			const QString loaded_text = comparison_tab(view_loaded);
+			if (saved.get() == gams.get())
+				check(loaded_text.isEmpty() && g_questions == 0 && g_messages.size() == 1
+				      && g_messages.first().contains(QStringLiteral("cannot be refitted by ML")), "a REML GAM loaded from a saved analysis: a message asks for an ML fit");
+			else
+				check(g_questions == 1 && g_messages.isEmpty() && loaded_text == comparison_tab(view_mixed),
+				      "REML mixed models loaded from a saved analysis: refitted, the same comparison as before the save");
+		}
 
 		auto rows = Handle<Analysis>::make(nullptr, data);
 		rows->fit("y ~ z1");

@@ -702,9 +702,9 @@ void AnalysisView::updateMethodVisibility()
 		                                   "with Satterthwaite's degrees of freedom."),
 		                            Qt::ToolTipRole);
 		m_method_combo->setItemData(2, tr("Smoothing parameters selected by maximum likelihood, as\n"
-		                                   "mgcv's method = \"ML\": the score that model comparison\n"
-		                                   "tests (itsadug's compareML). Models compared with each\n"
-		                                   "other are refitted by ML anyway; report the REML fit."),
+		                                   "mgcv's method = \"ML\": the score used to compare\n"
+		                                   "models. Models compared with each other are refitted by\n"
+		                                   "ML anyway; report the REML fit."),
 		                            Qt::ToolTipRole);
 		if (no_gcv)
 			m_method_combo->setItemData(0, tr("Negative binomial, beta and Student t GAMs have no GCV/UBRE\n"

@@ -10,6 +10,8 @@ Release notes
 
 - **Bayesian mixed models.** LOO-IC and WAIC are more accurate in logistic and count models, and linear, logistic and Poisson models with many correlated random effects (e.g. several random slopes per speaker) can now be fitted reliably. See :ref:`bayesian-range`.
 
+- **Model comparison.** Phonometrica now asks before it refits models by maximum likelihood to compare them, since this can take time, and only refits them once. Comparing a GAM loaded from a saved analysis no longer closes the application. See :ref:`compare-reml`.
+
 - **Regular expressions.** Some matches were missed in queries, coding protocols and scripts: with alternatives, as in ``ʃ\w{2}s|d``, and with ``\w+`` or ``\w*`` followed by a diacritic, such as the tilde of a nasal vowel.
 
 - **Unicode 18.0.** Texts follow the latest version of the Unicode standard, with new phonetic letters and diacritics. Regular expressions follow version 17.0.

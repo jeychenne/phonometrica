@@ -1207,7 +1207,7 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 			else
 			{
 				st.stat = QStringLiteral("χ²(%1) = %2,  %3").arg(parameterCount(pair.df_diff), num(pair.chisq, 1), pPhrase(pair.p_value));
-				st.tip = (pair.ml_scores ? tr("Chi-square test of the ML scores (as itsadug's compareML): χ² = %1, df = %2, p = %3")
+				st.tip = (pair.ml_scores ? tr("Chi-square test of the ML scores: χ² = %1, df = %2, p = %3")
 				                         : tr("Likelihood-ratio test: χ² = %1, df = %2, p = %3"))
 				                 .arg(QString::number(pair.chisq, 'f', 4), parameterCount(pair.df_diff), QString::number(pair.p_value, 'g', 4));
 				if (!pair.nested)

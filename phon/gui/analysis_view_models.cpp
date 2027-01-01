@@ -9,11 +9,16 @@
 #include <functional>
 #include <numeric>
 #include <QAction>
+#include <QApplication>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QMainWindow>
 #include <QMenu>
 #include <QMessageBox>
+#include <QProgressBar>
+#include <QPushButton>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <phon/statistics/model_comparison.hpp>
 #include <phon/statistics/text_table.hpp>
 #include <phon/gui/add_model_values_dialog.hpp>
@@ -222,6 +227,70 @@ void AnalysisView::onCompareModels()
 
 	if ((int)indices.size() < 2) return;
 	compareModels(indices, true);
+}
+
+bool AnalysisView::refitForComparison(const std::vector<const stats::Model *> &models, const std::vector<int> &indices)
+{
+	const std::vector<int> refits = stats::models_to_refit(models, indices);
+	if (refits.empty()) return true;
+
+	// The fits run in the interface's thread and cannot be stopped: ask before.
+	QStringList names;
+	for (int i : refits) names << modelDisplayLabel(indices[(size_t) i]);
+	QMessageBox box(QMessageBox::Question, tr("Compare models"),
+	                refits.size() == 1
+	                    ? tr("This model must be refitted by maximum likelihood (ML) for the comparison: %1.").arg(names.first())
+	                    : tr("These models must be refitted by maximum likelihood (ML) for the comparison: %1.").arg(names.join(QStringLiteral(", "))),
+	                QMessageBox::NoButton, this);
+	box.setObjectName(QStringLiteral("comparisonRefit"));   // for tools/test_model_comparison.cpp
+	box.setInformativeText(tr("This can take as long as the original fits, or longer, and cannot be interrupted once it has "
+	                          "started. The models in the list are not modified."));
+	QPushButton *go = box.addButton(tr("Refit"), QMessageBox::AcceptRole);
+	box.addButton(QMessageBox::Cancel);
+	box.setDefaultButton(go);
+	box.exec();
+	if (box.clickedButton() != go) return false;
+
+	auto *main_win = qobject_cast<QMainWindow *>(window());
+	QStatusBar *status = main_win ? main_win->statusBar() : nullptr;
+	QProgressBar *progress = main_win ? main_win->findChild<QProgressBar *>(QStringLiteral("taskProgress")) : nullptr;
+
+	// Restores the interface, whether the fits succeed or throw.
+	struct Busy
+	{
+		QStatusBar *status;
+		QProgressBar *progress;
+
+		Busy(QStatusBar *s, QProgressBar *p) : status(s), progress(p) { QApplication::setOverrideCursor(Qt::WaitCursor); }
+		~Busy()
+		{
+			QApplication::restoreOverrideCursor();
+			if (progress) progress->setVisible(false);
+			if (status) status->clearMessage();
+		}
+	} busy(status, progress);
+
+	// The window repaints, but ignores the user: the models must not be removed while they are fitted.
+	auto repaint = [] { QApplication::processEvents(QEventLoop::ExcludeUserInputEvents); };
+	for (size_t k = 0; k < refits.size(); k++)
+	{
+		if (status)
+			status->showMessage(tr("Refitting %1 by ML (%2 of %3)...").arg(names[(int) k]).arg(k + 1).arg(refits.size()));
+		if (progress) progress->setVisible(false);
+		repaint();
+		bool shown = false;
+		stats::ml_refit_for_comparison(*models[(size_t) refits[k]], [progress, repaint, &shown](int current, int maximum) {
+			if (progress)
+			{
+				progress->setMaximum(maximum);
+				progress->setValue(current);
+				if (!shown) progress->setVisible(true);
+				shown = true;
+			}
+			repaint();
+		});
+	}
+	return true;
 }
 
 void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
@@ -525,7 +594,30 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 	for (int i : indices)
 		models.push_back(&m_analysis->model(i));
 
-	auto result = stats::anova_compare(models, indices);
+	stats::AnovaResult result;
+	try
+	{
+		if (show)
+		{
+			if (!refitForComparison(models, indices)) return;
+		}
+		else if (!stats::models_to_refit(models, indices).empty())
+		{
+			// The comparison is only drawn again, but one of its models has been refitted since.
+			clearComparison();
+			return;
+		}
+		result = stats::anova_compare(models, indices);
+	}
+	catch (std::exception &e)
+	{
+		// For instance a REML fit loaded from a saved analysis, which cannot be refitted by ML.
+		if (show)
+			QMessageBox::warning(this, tr("Compare models"), QString::fromUtf8(e.what()));
+		else
+			clearComparison();
+		return;
+	}
 
 	// ── Format the output ────────────────────────────────────────────
 

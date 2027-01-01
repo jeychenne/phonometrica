@@ -150,7 +150,7 @@ struct GamRefit
 //! (Method::ML), from the response, design and penalties stored with it, for
 //! compare(); an AR(1) model keeps its ρ. Throws if the model has no
 //! gam_refit (a model loaded from a saved analysis) or no stored data.
-Model refit_gam_ml(const Model &m);
+Model refit_gam_ml(const Model &m, FittingCallback progress = nullptr);
 
 //! Fits a penalized linear regression model (Gaussian GAM) via penalized OLS
 //! with one smoothing parameter per penalty selected by GCV (Method::GCV,

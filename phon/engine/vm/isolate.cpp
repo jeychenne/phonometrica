@@ -590,6 +590,15 @@ void Isolate::yield_if_due()
 	}
 }
 
+void Isolate::yield_now()
+{
+	if (m_yield_hook)
+	{
+		m_yield_hook();
+		m_last_yield_ns = monotonic_ns();
+	}
+}
+
 void Isolate::idle()
 {
 	if (m_yield_hook)

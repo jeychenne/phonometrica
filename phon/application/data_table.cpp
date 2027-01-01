@@ -502,13 +502,20 @@ static Variant make_headers_list(Runtime &, DataTable &table)
 // Summarize a fitted model: format and print to console.
 // =====================================================================
 
+// Prints a note before a long computation, at once.
+static void print_notice(Isolate &iso, const String &notice)
+{
+	iso.write_output(String::format("Note: %s\n", notice.data()));
+	std::fflush(stdout);   // also when the output of the headless host goes to a file
+	iso.yield_now();       // the Output panel
+}
+
 // The notice of a Bayesian fit that is likely to take long (fix batch 30;
 // stats::FitNoticeScope), printed at once; the fit goes on.
 static stats::FitNoticeScope::Hook script_fit_notice(Isolate &iso)
 {
 	return [&iso](const String &notice) -> bool {
-		iso.write_output(String::format("Note: %s\n", notice.data()));
-		std::fflush(stdout);   // at once, also when the output of the headless host goes to a file
+		print_notice(iso, notice);
 		return true;
 	};
 }
@@ -1691,7 +1698,15 @@ void DataTable::initialize(Runtime &rt)
 		for (auto &s : v) out.append(Variant::make(s));
 		return out;
 	};
-	auto compare_models = [&rt, key, string_list_of](const std::vector<const Model *> &models, bool print) -> Table {
+	auto compare_models = [&rt, key, string_list_of](Isolate &iso, const std::vector<const Model *> &models, bool print) -> Table {
+		// REML and GCV fits that must be fitted by ML to be compared: this can take long, so say it before.
+		const auto refits = stats::models_to_refit(models);
+		for (size_t k = 0; k < refits.size(); k++)
+		{
+			print_notice(iso, String::format("compare: refitting model %d by maximum likelihood (ML) for the comparison (%d of %d)...",
+			                                 refits[k] + 1, int(k) + 1, int(refits.size())));
+			stats::ml_refit_for_comparison(*models[size_t(refits[k])]);
+		}
 		auto text = stats::format_comparison_text(models); // checks the estimation methods and the data
 		if (print) rt.print(std::string(text.data()));
 		Table out;
@@ -1774,22 +1789,22 @@ void DataTable::initialize(Runtime &rt)
 		return models;
 	};
 	rt.add_function("compare", [compare_models](Isolate &iso, const Model &m1, const Model &m2) -> Table {
-		return guarded(iso, [&] { return compare_models({ &m1, &m2 }, false); });
+		return guarded(iso, [&] { return compare_models(iso, { &m1, &m2 }, false); });
 	});
 	rt.add_function("compare", [compare_models, print_option](Isolate &iso, const Model &m1, const Model &m2,
 	                                                          const Table &options) -> Table {
 		bool print = print_option(iso, options, "compare");
-		return guarded(iso, [&] { return compare_models({ &m1, &m2 }, print); });
+		return guarded(iso, [&] { return compare_models(iso, { &m1, &m2 }, print); });
 	});
 	rt.add_function("compare", [compare_models, models_of](Isolate &iso, const List &items) -> Table {
 		auto models = models_of(iso, items);
-		return guarded(iso, [&] { return compare_models(models, false); });
+		return guarded(iso, [&] { return compare_models(iso, models, false); });
 	});
 	rt.add_function("compare", [compare_models, models_of, print_option](Isolate &iso, const List &items,
 	                                                                     const Table &options) -> Table {
 		auto models = models_of(iso, items);
 		bool print = print_option(iso, options, "compare");
-		return guarded(iso, [&] { return compare_models(models, print); });
+		return guarded(iso, [&] { return compare_models(iso, models, print); });
 	});
 
 	// ── Diagnostic Laplace-NLL evaluation ───────────────────────────

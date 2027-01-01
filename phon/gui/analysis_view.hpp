@@ -194,6 +194,10 @@ private:
 	// Compare the models at `indices` (2 or more): report and text in the Comparison tab, shown if `show`.
 	void compareModels(const std::vector<int> &indices, bool show);
 
+	// Fit by ML the models that their comparison needs fitted by ML (REML and GCV fits), unless it has been done
+	// already. Asks first. False if the user declines.
+	bool refitForComparison(const std::vector<const stats::Model *> &models, const std::vector<int> &indices);
+
 	// Forget the comparison (its models changed).
 	void clearComparison();
 

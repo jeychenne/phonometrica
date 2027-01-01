@@ -232,7 +232,7 @@ Model comparison
 
 Compares two or more models that were fitted to the same observations, and returns the results in a ``Table``. With ``print = true``, they are also displayed.
 
-- **Frequentist models** are compared with AIC, BIC and, if they are nested, with a likelihood-ratio test. If some of them were fitted by REML and their fixed effects are different, they are refitted by ML for the comparison (see :ref:`compare-reml`).
+- **Frequentist models** are compared with AIC, BIC and, if they are nested, with a likelihood-ratio test. If some of them were fitted by REML and their fixed effects are different, they are refitted by ML for the comparison (see :ref:`compare-reml`). A message is displayed before each model is refitted, since this can take time.
 - **GAMs** are compared on the basis of their ML scores (see :ref:`compare-gams`).
 - **Bayesian models** are compared with WAIC, LOO-IC and Bayes factors (see :ref:`stat-comparison-of-bayesian-models`). They cannot be compared with frequentist models.
 
@@ -260,7 +260,7 @@ Compares two or more models that were fitted to the same observations, and retur
    var result = compare(m1, m2, print = true)
    print(get_column(result["tests"], "p")[1])
 
-A model that was loaded from a saved analysis cannot be refitted. If the comparison requires it, an error invites you to fit the model again with ``fit_method = "ML"``.
+A GAM that was loaded from a saved analysis cannot be refitted, nor can a mixed model whose data table is no longer available. If the comparison requires it, an error invites you to fit the model again with ``fit_method = "ML"``.
 
 
 Post-hoc tests

@@ -15,6 +15,7 @@
 #define PHONOMETRICA_MODEL_COMPARISON_HPP
 
 #include <algorithm>
+#include <functional>
 #include <vector>
 #include <phon/string.hpp>
 #include <phon/statistics/model.hpp>
@@ -172,6 +173,19 @@ struct AnovaResult
 // compared). If empty, models are labelled 1, 2, 3, ... in input order.
 AnovaResult anova_compare(const std::vector<const Model *> &models,
                           const std::vector<int> &labels = {});
+
+using FittingCallback = std::function<void(int, int)>;
+
+// The models (positions in `models`) that anova_compare would fit by ML and
+// that have not been yet, so that the user can be asked or told before fits
+// that may take long. Empty for Bayesian models and for models that cannot be
+// compared; throws, as anova_compare, if a model cannot be fitted by ML.
+std::vector<int> models_to_refit(const std::vector<const Model *> &models, const std::vector<int> &labels = {});
+
+// The ML fit of a REML mixed model, or of a GAM fitted by REML or GCV, which
+// a comparison uses: fitted by the first call, then kept with the model
+// (Model::ml_refit).
+const Model &ml_refit_for_comparison(const Model &m, FittingCallback progress = nullptr);
 
 
 // Symbolic nestedness check between two parsed formulas.

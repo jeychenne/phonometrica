@@ -189,7 +189,7 @@ end
 var c1 = ml_pair_fits["C1"]
 var c1_text = comparison_text(c1[1], c1[2])
 ml_true("text: ML score column", contains(c1_text, "ML score"))
-ml_true("text: the note on the test of ML scores", contains(c1_text, "tested on their ML scores, as itsadug's compareML"))
+ml_true("text: the note on the test of ML scores", contains(c1_text, "tested on their ML scores: chi-square"))
 ml_true("text: the comparison line", contains(c1_text, "2 vs 1"))
 end_section()
 
@@ -202,6 +202,7 @@ for tag in ["C1", "C3", "C7", "C8"] do
         var r2 = ml_fit(rf["m2"], "REML")
         var ct = ml_check_pair(tag & " (REML fits)", rf, r1, r2, 0.000001)
         ml_true(tag & " (REML fits): a note on the refit", contains(get_column(ct, "Note")[1], "refitted by ML for this comparison"))
+        ml_true(tag & " (REML fits): the note gives the reason", contains(get_column(ct, "Note")[1], "(Sóskuthy, 2017)"))
         ml_true(tag & " (REML fits): the models are unchanged", r1.fit_method == "REML" and r2.fit_method == "REML")
     catch err
         record_fail(tag & " (REML fits): threw exception: " & err.message)
