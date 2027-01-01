@@ -62,6 +62,7 @@
 #include <vector>
 #include <phon/string.hpp>
 #include <phon/analysis/log_gamma.hpp>
+#include <phon/analysis/text_table.hpp>
 #include <phon/array.hpp>
 #include <boost/math/special_functions/gamma.hpp>
 #include <phon/third_party/Eigen/Dense>
@@ -1220,7 +1221,7 @@ inline std::string format_prior_summary(const PriorSpec &p, const String &family
 	// names); a longer label (the intercept's) runs into the value.
 	size_t width = 14;
 	for (auto &l : lines)
-		if (!l.second.empty() && l.first.size() + 1 <= 24) width = std::max(width, l.first.size() + 1);
+		if (!l.second.empty() && display_width(l.first) + 1 <= 24) width = std::max(width, display_width(l.first) + 1);
 	for (auto &l : lines)
 	{
 		if (l.second.empty())
@@ -1228,9 +1229,7 @@ inline std::string format_prior_summary(const PriorSpec &p, const String &family
 			s += "  " + l.first + "\n";
 			continue;
 		}
-		std::string label = l.first + ":";
-		label.resize(std::max(label.size(), width + 1), ' ');
-		s += "  " + label + " " + l.second + "\n";
+		s += "  " + pad_label(l.first + ":", width + 1) + " " + l.second + "\n";
 	}
 	return s;
 }

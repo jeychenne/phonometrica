@@ -184,6 +184,10 @@ import test_sum_contrasts_bayes
 # Regression tests for the findings of the external audit of 2026-12-26 (audit-ledger.md).
 import test_external_audit
 
+# The separated data of the external stress-test audit of 2026-12-31 under
+# independent normal priors, against the audit's integrated posterior.
+import test_stress_audit
+
 # R-INLA-referenced tests: inla/initialize.phon imports test_blr,
 # test_glm, test_glmm and inla's own test_gam.
 import inla

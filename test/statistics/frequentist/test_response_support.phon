@@ -32,8 +32,12 @@ for tag in keys(cases) do
             record_fail(label & ": fitted (converged = " & m.converged & ", loglik " & m.loglik & "); an error was expected")
         catch err
             var msg = err.message
-            var parts = ["The response 'score' of a", r["rule"], r["n_bad"] & " of the 300 observations used",
-                         "(the first is " & r["first"] & ", in row " & r["row"] & " of the data)"]
+            var offending = "are not (the first is "
+            if r["n_bad"] == 1 then
+                offending = "is not (it is "
+            end
+            var parts = ["The response 'score' of a", r["rule"], r["n_bad"] & " of the 300 observations used " & offending,
+                         r["first"] & ", in row " & r["row"] & " of the data)"]
             if r["family"] == "binomial" then
                 append(parts, "Proportions and aggregated counts")
             end

@@ -27,7 +27,8 @@ bayesian/
   from a book; three of them are compared with exact posteriors or Stan
   instead, where R-INLA is less accurate than the engine (`inla/README.md`).
 - **Exact calculations** (closed forms, quadrature or grid integration)
-  where they exist: `test_fixed_posterior`, `test_mixed_posterior`,
+  where they exist: `test_fixed_posterior`, `test_stress_audit` (separated data
+  of an external audit, `../frequentist/gen_reference_stress_audit.py`), `test_mixed_posterior`,
   `test_integration_rule`, `test_few_levels`, `test_log_marginal`, `test_loo_sparse`,
   `test_loo_mixed`, `test_raw_priors`, `test_posthoc_mixture`.
 - **Other R packages**: `emmeans` for marginal means (`test_posthoc`) and

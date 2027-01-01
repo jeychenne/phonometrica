@@ -22,12 +22,15 @@
 
 #include <cmath>
 #include <algorithm>
+#include <string>
+#include <vector>
 #include <boost/math/special_functions/trigamma.hpp>
 #include <QApplication>
 #include <QClipboard>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/posthoc_text.hpp>
 #include <phon/analysis/predict.hpp>
+#include <phon/analysis/text_table.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/analysis_view_internal.hpp>
 #include <phon/gui/file_dialog.hpp>
@@ -680,30 +683,20 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 	// ── Fixed effects ──────────────────────────────────────────────
 
 	// Compute first-column width from the longest coefficient name.
-	int name_width = 12; // minimum
-	for (intptr_t i = 0; i < m.coef_names.size(); i++)
-	{
-		int len = (int)m.coef_names[i].size();
-		if (len > name_width) name_width = len;
-	}
-	name_width += 2; // padding
-
-	// Build reusable format strings.
-	std::string hdr_fmt  = "%-" + std::to_string(name_width) + "s";
-	std::string name_fmt = "%-" + std::to_string(name_width) + "s";
+	const size_t name_width = stats::label_column_width(m.coef_names, 14, 2);
 
 	if (m.is_bayesian() && !m.posterior_mean.empty())
 	{
 		text += QStringLiteral("Fixed effects (posterior):\n");
-		text += QString::asprintf((hdr_fmt + " %12s %12s %12s %12s %12s %12s %10s\n").c_str(),
-		                           "", "Post.Mean", "Post.Mode", "Post.Median",
+		text += QString::asprintf("%*s %12s %12s %12s %12s %12s %12s %10s\n",
+		                           (int) name_width, "", "Post.Mean", "Post.Mode", "Post.Median",
 		                           "Post.SD", "CI.lower", "CI.upper", "pd");
 
-		std::string row_fmt = name_fmt + " %12.4f %12s %12.4f %12.4f %12.4f %12.4f %10s%s\n";
+		const char *row_fmt = "%s %12.4f %12s %12.4f %12.4f %12.4f %12.4f %10s%s\n";
 
 		for (intptr_t i = 0; i < m.nfixed; i++)
 		{
-			const char *name = (i < m.coef_names.size()) ? m.coef_names[i].data() : "?";
+			const std::string name = stats::pad_label((i < m.coef_names.size()) ? m.coef_names[i] : String("?"), name_width);
 
 			double pd_val = (i < m.pd.size()) ? m.pd[i] : 0.0;
 
@@ -728,8 +721,8 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 			double ci_lo = (i < m.ci_lower.size()) ? m.ci_lower[i] : 0.0;
 			double ci_hi = (i < m.ci_upper.size()) ? m.ci_upper[i] : 0.0;
 
-			text += QString::asprintf(row_fmt.c_str(),
-			                           name, post_mean, post_mode, post_median,
+			text += QString::asprintf(row_fmt,
+			                           name.c_str(), post_mean, post_mode, post_median,
 			                           post_sd, ci_lo, ci_hi, pd_buf, stars);
 		}
 
@@ -755,18 +748,18 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		};
 		text += QStringLiteral("Fixed effects%1:\n").arg(QString::fromStdString(m.gam_test_reference()));
 		if (df_col)
-			text += QString::asprintf((hdr_fmt + " %12s %12s %8s %12s %12s\n").c_str(),
-			                           "", "Estimate", "Std.Error", "df", stat_label, p_label);
+			text += QString::asprintf("%*s %12s %12s %8s %12s %12s\n",
+			                           (int) name_width, "", "Estimate", "Std.Error", "df", stat_label, p_label);
 		else
-			text += QString::asprintf((hdr_fmt + " %12s %12s %12s %12s\n").c_str(),
-			                           "", "Estimate", "Std.Error", stat_label, p_label);
+			text += QString::asprintf("%*s %12s %12s %12s %12s\n",
+			                           (int) name_width, "", "Estimate", "Std.Error", stat_label, p_label);
 
-		std::string row_fmt = name_fmt + " %12.4f %12.4f %12.3f %12s%s\n";
-		std::string row_fmt_df = name_fmt + " %12.4f %12.4f %8s %12.3f %12s%s\n";
+		const char *row_fmt = "%s %12.4f %12.4f %12.3f %12s%s\n";
+		const char *row_fmt_df = "%s %12.4f %12.4f %8s %12.3f %12s%s\n";
 
 		for (intptr_t i = 0; i < m.nfixed; i++)
 		{
-			const char *name = (i < m.coef_names.size()) ? m.coef_names[i].data() : "?";
+			const std::string name = stats::pad_label((i < m.coef_names.size()) ? m.coef_names[i] : String("?"), name_width);
 			char pbuf[16];
 			if (std::isnan(m.p[i]))
 				snprintf(pbuf, sizeof(pbuf), "NA");
@@ -782,11 +775,11 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 			else if (m.p[i] < 0.1) stars = " .";
 
 			if (df_col)
-				text += QString::asprintf(row_fmt_df.c_str(),
-				                           name, m.beta[i], m.se[i], df_text(i).c_str(), m.stat[i], pbuf, stars);
+				text += QString::asprintf(row_fmt_df,
+				                           name.c_str(), m.beta[i], m.se[i], df_text(i).c_str(), m.stat[i], pbuf, stars);
 			else
-				text += QString::asprintf(row_fmt.c_str(),
-				                           name, m.beta[i], m.se[i], m.stat[i], pbuf, stars);
+				text += QString::asprintf(row_fmt,
+				                           name.c_str(), m.beta[i], m.se[i], m.stat[i], pbuf, stars);
 		}
 
 		text += QStringLiteral("---\n");
@@ -807,30 +800,24 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		// First-column width: fit longest hyperparameter name (e.g.
 		// "cor(Intercept,man.dist:subsystem[vowels]|language)") so that
 		// value columns don't get pushed out of alignment.
-		int hyper_w = 36; // minimum
-		for (intptr_t i = 0; i < m.hyper_names.size(); i++)
-		{
-			int len = (int)m.hyper_names[i].size() + 2;
-			if (len > hyper_w) hyper_w = len;
-		}
-		std::string hyper_fmt = "%-" + std::to_string(hyper_w) + "s";
+		const size_t hyper_w = stats::label_column_width(m.hyper_names, 36, 2);
 
 		text += QStringLiteral("Hyperparameters (posterior):\n");
-		text += QString::asprintf((hyper_fmt + " %12s %12s %12s %12s\n").c_str(),
-		                           "", "Post.Mean", "Post.SD", "CI.lower", "CI.upper");
+		text += QString::asprintf("%*s %12s %12s %12s %12s\n",
+		                           (int) hyper_w, "", "Post.Mean", "Post.SD", "CI.lower", "CI.upper");
 
-		std::string hyper_row = hyper_fmt + " %12.4f %12.4f %12.4f %12.4f\n";
+		const char *hyper_row = "%s %12.4f %12.4f %12.4f %12.4f\n";
 
 		for (intptr_t i = 0; i < m.hyper_names.size(); i++)
 		{
-			const char *name = m.hyper_names[i].data();
+			const std::string name = stats::pad_label(m.hyper_names[i], hyper_w);
 			double mean = (i < m.hyper_posterior_mean.size()) ? m.hyper_posterior_mean[i] : 0.0;
 			double sd = (i < m.hyper_posterior_sd.size()) ? m.hyper_posterior_sd[i] : 0.0;
 			double lo = (i < m.hyper_ci_lower.size()) ? m.hyper_ci_lower[i] : 0.0;
 			double hi = (i < m.hyper_ci_upper.size()) ? m.hyper_ci_upper[i] : 0.0;
 
-			text += QString::asprintf(hyper_row.c_str(),
-			                           name, mean, sd, lo, hi);
+			text += QString::asprintf(hyper_row,
+			                           name.c_str(), mean, sd, lo, hi);
 		}
 		text += QStringLiteral("\n");
 	}
@@ -843,19 +830,16 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		auto build_label = [](const auto &sm) -> String { return stats::smooth_term_label(sm); };
 
 		Array<String> labels;
-		int sm_w = 20;
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++) {
 			labels.append(build_label(m.smooth_terms[i]));
-			int len = (int)labels[i].size() + 2;
-			if (len > sm_w) sm_w = len;
 		}
-		std::string sm_fmt = "%-" + std::to_string(sm_w) + "s";
+		const size_t sm_w = stats::label_column_width(labels, 20, 2);
 
 		text += QStringLiteral("Approximate significance of smooth terms:\n");
-		text += QString::asprintf((sm_fmt + " %8s %8s %10s %12s\n").c_str(),
-		                           "", "edf", "Ref.df", m.is_gaussian() ? "F" : "Chi.sq", "p-value");
+		text += QString::asprintf("%*s %8s %8s %10s %12s\n",
+		                           (int) sm_w, "", "edf", "Ref.df", m.is_gaussian() ? "F" : "Chi.sq", "p-value");
 
-		std::string sm_row = sm_fmt + " %8.3f %8.3f %10.2f %12s%s\n";
+		const char *sm_row = "%s %8.3f %8.3f %10.2f %12s%s\n";
 
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 		{
@@ -873,8 +857,8 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 			else if (sm.p_value < 0.05) stars = " *";
 			else if (sm.p_value < 0.1) stars = " .";
 
-			text += QString::asprintf(sm_row.c_str(),
-			                           labels[i].data(), sm.edf, sm.ref_df, sm.F_stat, pbuf, stars);
+			text += QString::asprintf(sm_row,
+			                           stats::pad_label(labels[i], sm_w).c_str(), sm.edf, sm.ref_df, sm.F_stat, pbuf, stars);
 		}
 
 		text += QStringLiteral("---\n");
@@ -921,40 +905,30 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		// We need w ≥ max(min, longest_group + pad, 2 + longest_term + pad)
 		// so values stay aligned regardless of which row holds the longest
 		// label.  "Residual" (8 chars) trivially fits any min ≥ 10.
-		constexpr int re_min_w = 20;
-		constexpr int re_pad = 2;
-		constexpr int re_indent = 2;
-		int re_w = re_min_w;
+		constexpr size_t re_min_w = 20;
+		constexpr size_t re_pad = 2;
+		constexpr size_t re_indent = 2;
+		size_t re_w = re_min_w;
 		for (intptr_t g = 0; g < m.random_effects.size(); g++)
 		{
 			auto &re = m.random_effects[g];
-			int gw = (int)re.group_name.size() + re_pad;
-			if (gw > re_w) re_w = gw;
-			for (intptr_t t = 0; t < re.term_names.size(); t++) {
-				int tw = re_indent + (int)re.term_names[t].size() + re_pad;
-				if (tw > re_w) re_w = tw;
-			}
+			re_w = std::max(re_w, stats::display_width(re.group_name) + re_pad);
+			re_w = std::max(re_w, re_indent + stats::label_column_width(re.term_names, 0, re_pad));
 		}
-		int re_term_w = re_w - re_indent;
-		std::string re_grp_fmt  = "%-" + std::to_string(re_w) + "s";
-		std::string re_term_fmt = "%-" + std::to_string(re_term_w) + "s";
 
 		text += QStringLiteral("Random effects:\n");
 		if (show_corr) {
-			text += QString::asprintf((re_grp_fmt + " %12s %12s %8s   %s\n").c_str(),
-			                           "Group", "Variance", "Std.Dev.", "Levels", "Corr");
+			text += QString::asprintf("%-*s %12s %12s %8s   %s\n",
+			                           (int) re_w, "Group", "Variance", "Std.Dev.", "Levels", "Corr");
 		} else {
-			text += QString::asprintf((re_grp_fmt + " %12s %12s %8s\n").c_str(),
-			                           "Group", "Variance", "Std.Dev.", "Levels");
+			text += QString::asprintf("%-*s %12s %12s %8s\n",
+			                           (int) re_w, "Group", "Variance", "Std.Dev.", "Levels");
 		}
-
-		std::string re_grp_row  = re_grp_fmt + " %12.4f %12.4f %8ld\n";
-		std::string re_term_row = "  " + re_term_fmt + " %12.4f %12.4f %8s";
 
 		for (intptr_t g = 0; g < m.random_effects.size(); g++)
 		{
 			auto &re = m.random_effects[g];
-			const char *gname = re.group_name.data();
+			const std::string gname = stats::pad_label(re.group_name, re_w);
 
 			for (intptr_t t = 0; t < re.term_names.size(); t++)
 			{
@@ -963,14 +937,14 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 
 				if (t == 0) {
 					// First row: group name, level count, no corr.
-					text += QString::asprintf(re_grp_row.c_str(),
-					                           gname, var, sd, (long)re.nlevels);
+					text += QString::asprintf("%s %12.4f %12.4f %8ld\n",
+					                           gname.c_str(), var, sd, (long)re.nlevels);
 				} else {
 					// Slope row: indented term name, blank Levels slot,
 					// then one corr per previous term in the same group.
-					const char *tname = re.term_names[t].data();
-					text += QString::asprintf(re_term_row.c_str(),
-					                           tname, var, sd, "");
+					const std::string tname = stats::pad_label(re.term_names[t], re_w - re_indent);
+					text += QString::asprintf("  %s %12.4f %12.4f %8s",
+					                           tname.c_str(), var, sd, "");
 					for (intptr_t s = 0; s < t; s++) {
 						double var_s = (s < re.variance.size()) ? re.variance[s] : 0.0;
 						double denom = std::sqrt(std::max(var_s, 1e-30)
@@ -984,9 +958,8 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		}
 
 		if (m.is_gaussian()) {
-			std::string re_res_fmt = re_grp_fmt + " %12.4f %12.4f\n";
-			text += QString::asprintf(re_res_fmt.c_str(),
-			                           "Residual", m.rse * m.rse, m.rse);
+			text += QString::asprintf("%-*s %12.4f %12.4f\n",
+			                           (int) re_w, "Residual", m.rse * m.rse, m.rse);
 		}
 
 		text += QStringLiteral("\n");
@@ -1025,17 +998,17 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 				// First-column width: fit "Level" header plus longest level
 				// label.  Level labels are e.g. subject IDs or language names
 				// that can easily run past the legacy 20-char field.
-				int lvl_w = 20;
-				for (intptr_t j = 0; j < re.level_names.size(); j++) {
-					int len = (int)re.level_names[j].size() + 2;
-					if (len > lvl_w) lvl_w = len;
-				}
-				std::string lvl_fmt = "%-" + std::to_string(lvl_w) + "s";
+				const size_t lvl_w = stats::label_column_width(re.level_names, 20, 2);
 
-				// Header: Level, then each term name
-				text += QString::asprintf(lvl_fmt.c_str(), "Level");
+				// Header: Level, then each term name, right-aligned in a column
+				// that fits it.
+				text += QString::asprintf("%-*s", (int) lvl_w, "Level");
+				std::vector<int> term_w;
 				for (intptr_t t = 0; t < q; t++) {
-					text += QString::asprintf(" %12s", re.term_names[t].data());
+					const size_t w = stats::display_width(re.term_names[t]);
+					term_w.push_back((int) std::max<size_t>(w, 12));
+					text += QString::asprintf("%*s", term_w.back() + 1 - (int) w, "");
+					text += QString::fromUtf8(re.term_names[t].data(), (int) re.term_names[t].size());
 				}
 				text += QStringLiteral("\n");
 
@@ -1043,20 +1016,17 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 				for (intptr_t j = 0; j < J; j++)
 				{
 					// Level name: use level_names if available, otherwise index
-					QString level_label;
-					if (j < re.level_names.size())
-						level_label = QString::fromUtf8(re.level_names[j].data(), (int)re.level_names[j].size());
-					else
-						level_label = QString::number(j + 1);
-
-					text += QString::asprintf(lvl_fmt.c_str(), level_label.toUtf8().constData());
+					const std::string level_label = (j < re.level_names.size())
+						? stats::pad_label(re.level_names[j], lvl_w)
+						: stats::pad_label(std::to_string(j + 1), lvl_w);
+					text += QString::fromStdString(level_label);
 
 					for (intptr_t t = 0; t < q; t++)
 					{
 						// conditional_modes: nlevels × nterms, row-major (j * q + t)
 						intptr_t idx = j * q + t;
 						double val = (idx < re.conditional_modes.size()) ? re.conditional_modes[idx] : 0.0;
-						text += QString::asprintf(" %12.4f", val);
+						text += QString::asprintf(" %*.4f", term_w[(size_t) t], val);
 					}
 					text += QStringLiteral("\n");
 				}

@@ -15115,14 +15115,17 @@ static String separation_warning(const MixedSeparation &s, const String &family,
 	const std::string names(s.names.data(), (size_t) s.names.size());
 	const bool all = (intptr_t) s.coefs.size() == p;
 	const bool plural = s.coefs.size() > 1;
+	const bool one = s.n_boundary == 1;
+	const std::string count = std::to_string(s.n_boundary) + (one ? " observation" : " observations");
+	const std::string these = one ? "this observation" : "these observations";
 	std::string msg;
 	if (family == "binomial")
 		msg = "The data are separated by the fixed effects: as the likelihood increases, the fitted probability of "
-		      + std::to_string(s.n_boundary) + " observations goes to their response (0 or 1), whatever the random effects";
+		      + count + " goes to " + (one ? "its" : "their") + " response (0 or 1), whatever the random effects";
 	else
 		msg = "The response is 0 in every observation of a part of the data that some fixed effects describe on their "
 		      "own (the analogue of separation for counts): as the likelihood increases, the fitted count of "
-		      + std::to_string(s.n_boundary) + " observations goes to 0, whatever the random effects";
+		      + count + " goes to 0, whatever the random effects";
 	if (all)
 	{
 		msg += "; none of the coefficients (" + names + ") can be estimated: the likelihood keeps increasing as they go "
@@ -15137,12 +15140,14 @@ static String separation_warning(const MixedSeparation &s, const String &family,
 		                "to infinity, so its estimate, standard error and test are meaningless. ";
 		if (s.settled)
 			msg += "The other coefficients and the variances of the random effects are valid: they are those of the fit "
-			       "without these observations (their fitted values are then equal to their response whatever the "
-			       "random effects, so they tell nothing about the random effects either)";
+			       "without " + these + (one ? " (its fitted value is then equal to its response whatever the "
+			                                   "random effects, so it tells nothing about the random effects either)"
+			                                 : " (their fitted values are then equal to their response whatever the "
+			                                   "random effects, so they tell nothing about the random effects either)");
 		else
 			msg += "The other coefficients and the variances of the random effects are close to those of the fit "
-			       "without these observations, to which they tend as the likelihood increases (the optimizer stopped "
-			       "before these observations had lost all their influence on them)";
+			       "without " + these + ", to which they tend as the likelihood increases (the optimizer stopped "
+			       "before " + these + " had lost all " + (one ? "its" : "their") + " influence on them)";
 	}
 	msg += ".";
 	return String(msg.data(), (intptr_t) msg.size());
@@ -15241,7 +15246,7 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 	}
 
 	if (n <= p) {
-		throw error("Not enough observations to fit model (% obs, % parameters)", n, p);
+		throw error("Not enough observations to fit model (% obs, % parameter%)", n, p, p == 1 ? "" : "s");
 	}
 
 	auto lay = GroupLayout::build(groups);

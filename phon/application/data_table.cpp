@@ -53,6 +53,7 @@
 #include <phon/analysis/collinearity.hpp>
 #include <phon/analysis/posthoc_text.hpp>
 #include <phon/analysis/predict.hpp>
+#include <phon/analysis/text_table.hpp>
 #include <phon/analysis/scaled_residuals.hpp>
 #include <phon/analysis/statistics.hpp>
 
@@ -519,23 +520,6 @@ static Variant make_headers_list(Runtime &, DataTable &table)
 // Summarize a fitted model: format and print to console.
 // =====================================================================
 
-// First-column width helper for printf-style summary tables.
-//
-// Returns max(min_w, longest_name + pad).  All summary tables
-// (fixed effects, hyperparameters, smooth terms, random effects, …)
-// use this so a long term name like
-// "cor(Intercept,man.dist:subsystem[vowels]|language)" no longer
-// pushes value columns out of alignment.
-static int summary_column_width(const Array<String> &names, int min_w, int pad = 2)
-{
-	int w = min_w;
-	for (intptr_t i = 0; i < names.size(); i++) {
-		int len = (int)names[i].size() + pad;
-		if (len > w) w = len;
-	}
-	return w;
-}
-
 // The notice of a Bayesian fit that is likely to take long (fix batch 30;
 // stats::FitNoticeScope), printed at once; the fit goes on.
 static stats::FitNoticeScope::Hook script_fit_notice(Isolate &iso)
@@ -601,27 +585,26 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 		bool has_mode = !m.posterior_mode.empty();
 		bool has_median = !m.posterior_median.empty();
 
-		int name_w = summary_column_width(m.coef_names, 24);
-		std::string lbl_fmt = "%-" + std::to_string(name_w) + "s";
+		const size_t name_w = stats::label_column_width(m.coef_names, 24, 2);
 
 		if (has_mode && has_median)
 		{
-			rt.printf((lbl_fmt + " %12s %12s %12s %12s %12s %12s %8s\n").c_str(),
-			          "", "Post.Mean", "Post.Mode", "Post.Median",
+			rt.printf("%*s %12s %12s %12s %12s %12s %12s %8s\n",
+			          (int) name_w, "", "Post.Mean", "Post.Mode", "Post.Median",
 			          "Post.SD", "CI.lower", "CI.upper", "pd");
 		}
 		else
 		{
-			rt.printf((lbl_fmt + " %12s %12s %12s %12s %8s\n").c_str(),
-			          "", "Post.Mean", "Post.SD", "CI.lower", "CI.upper", "pd");
+			rt.printf("%*s %12s %12s %12s %12s %8s\n",
+			          (int) name_w, "", "Post.Mean", "Post.SD", "CI.lower", "CI.upper", "pd");
 		}
 
-		std::string row_full = lbl_fmt + " %12.4f %12.4f %12.4f %12.4f %12.4f %12.4f %8s%s\n";
-		std::string row_brief = lbl_fmt + " %12.4f %12.4f %12.4f %12.4f %8s%s\n";
+		const char *row_full = "%s %12.4f %12.4f %12.4f %12.4f %12.4f %12.4f %8s%s\n";
+		const char *row_brief = "%s %12.4f %12.4f %12.4f %12.4f %8s%s\n";
 
 		for (intptr_t i = 0; i < m.nfixed; i++)
 		{
-			const char *name = (i < m.coef_names.size()) ? m.coef_names[i].data() : "?";
+			const std::string name = stats::pad_label((i < m.coef_names.size()) ? m.coef_names[i] : String("?"), name_w);
 
 			double pd_val = (i < m.pd.size()) ? m.pd[i] : 0.0;
 			char pdbuf[16];
@@ -635,8 +618,8 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 
 			if (has_mode && has_median)
 			{
-				rt.printf(row_full.c_str(),
-				          name,
+				rt.printf(row_full,
+				          name.c_str(),
 				          m.posterior_mean[i], m.posterior_mode[i], m.posterior_median[i],
 				          m.posterior_sd[i],
 				          m.ci_lower[i], m.ci_upper[i],
@@ -644,8 +627,8 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 			}
 			else
 			{
-				rt.printf(row_brief.c_str(),
-				          name,
+				rt.printf(row_brief,
+				          name.c_str(),
 				          m.posterior_mean[i], m.posterior_sd[i],
 				          m.ci_lower[i], m.ci_upper[i],
 				          pdbuf, stars);
@@ -662,20 +645,19 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 			                 && m.hyper_posterior_sd.size() == m.hyper_names.size()
 			                 && !std::isnan(m.hyper_posterior_sd[0]);
 
-			int hyper_w = summary_column_width(m.hyper_names, 30);
-			std::string hyper_fmt = "%-" + std::to_string(hyper_w) + "s";
+			const size_t hyper_w = stats::label_column_width(m.hyper_names, 30, 2);
 
 			if (has_hyper_sd)
 			{
 				rt.printf("Hyperparameters (posterior):\n");
-				rt.printf((hyper_fmt + " %12s %12s %12s %12s\n").c_str(),
-				          "", "Post.Mean", "Post.SD", "CI.lower", "CI.upper");
+				rt.printf("%*s %12s %12s %12s %12s\n",
+				          (int) hyper_w, "", "Post.Mean", "Post.SD", "CI.lower", "CI.upper");
 
-				std::string hyper_row = hyper_fmt + " %12.4f %12.4f %12.4f %12.4f\n";
+				const char *hyper_row = "%s %12.4f %12.4f %12.4f %12.4f\n";
 				for (intptr_t i = 0; i < m.hyper_names.size(); i++)
 				{
-					rt.printf(hyper_row.c_str(),
-					          m.hyper_names[i].data(),
+					rt.printf(hyper_row,
+					          stats::pad_label(m.hyper_names[i], hyper_w).c_str(),
 					          m.hyper_posterior_mean[i], m.hyper_posterior_sd[i],
 					          m.hyper_ci_lower[i], m.hyper_ci_upper[i]);
 				}
@@ -691,13 +673,13 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 			else
 			{
 				rt.printf("Hyperparameters (posterior):\n");
-				rt.printf((hyper_fmt + " %12s\n").c_str(), "", "Post.Mean");
+				rt.printf("%*s %12s\n", (int) hyper_w, "", "Post.Mean");
 
-				std::string hyper_row = hyper_fmt + " %12.4f\n";
+				const char *hyper_row = "%s %12.4f\n";
 				for (intptr_t i = 0; i < m.hyper_names.size(); i++)
 				{
-					rt.printf(hyper_row.c_str(),
-					          m.hyper_names[i].data(), m.hyper_posterior_mean[i]);
+					rt.printf(hyper_row,
+					          stats::pad_label(m.hyper_names[i], hyper_w).c_str(), m.hyper_posterior_mean[i]);
 				}
 			}
 			rt.printf("\n");
@@ -723,22 +705,21 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 		};
 		rt.printf("Fixed effects%s:\n", m.gam_test_reference().c_str());
 
-		int name_w = summary_column_width(m.coef_names, 24);
-		std::string lbl_fmt = "%-" + std::to_string(name_w) + "s";
+		const size_t name_w = stats::label_column_width(m.coef_names, 24, 2);
 
 		if (df_col)
-			rt.printf((lbl_fmt + " %12s %12s %8s %12s %12s\n").c_str(),
-			          "", "Estimate", "Std.Error", "df", stat_label, p_label);
+			rt.printf("%*s %12s %12s %8s %12s %12s\n",
+			          (int) name_w, "", "Estimate", "Std.Error", "df", stat_label, p_label);
 		else
-			rt.printf((lbl_fmt + " %12s %12s %12s %12s\n").c_str(),
-			          "", "Estimate", "Std.Error", stat_label, p_label);
+			rt.printf("%*s %12s %12s %12s %12s\n",
+			          (int) name_w, "", "Estimate", "Std.Error", stat_label, p_label);
 
-		std::string row_fmt = lbl_fmt + " %12.4f %12.4f %12.3f %12s%s\n";
-		std::string row_fmt_df = lbl_fmt + " %12.4f %12.4f %8s %12.3f %12s%s\n";
+		const char *row_fmt = "%s %12.4f %12.4f %12.3f %12s%s\n";
+		const char *row_fmt_df = "%s %12.4f %12.4f %8s %12.3f %12s%s\n";
 
 		for (intptr_t i = 0; i < m.nfixed; i++)
 		{
-			const char *name = (i < m.coef_names.size()) ? m.coef_names[i].data() : "?";
+			const std::string name = stats::pad_label((i < m.coef_names.size()) ? m.coef_names[i] : String("?"), name_w);
 			char pbuf[16];
 			if (std::isnan(m.p[i])) snprintf(pbuf, sizeof(pbuf), "NA");
 			else if (m.p[i] < 0.001) snprintf(pbuf, sizeof(pbuf), "< 0.001");
@@ -751,11 +732,11 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 			else if (m.p[i] < 0.1) stars = " .";
 
 			if (df_col)
-				rt.printf(row_fmt_df.c_str(),
-				          name, m.beta[i], m.se[i], df_text(i).c_str(), m.stat[i], pbuf, stars);
+				rt.printf(row_fmt_df,
+				          name.c_str(), m.beta[i], m.se[i], df_text(i).c_str(), m.stat[i], pbuf, stars);
 			else
-				rt.printf(row_fmt.c_str(),
-				          name, m.beta[i], m.se[i], m.stat[i], pbuf, stars);
+				rt.printf(row_fmt,
+				          name.c_str(), m.beta[i], m.se[i], m.stat[i], pbuf, stars);
 		}
 
 		rt.printf("---\n");
@@ -784,14 +765,13 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 			labels.append(stats::smooth_term_label(m.smooth_terms[i]));
 		}
 
-		int name_w = summary_column_width(labels, 24);
-		std::string lbl_fmt = "%-" + std::to_string(name_w) + "s";
+		const size_t name_w = stats::label_column_width(labels, 24, 2);
 
 		rt.printf("Approximate significance of smooth terms:\n");
-		rt.printf((lbl_fmt + " %8s %8s %10s %12s\n").c_str(),
-		          "", "edf", "Ref.df", m.is_gaussian() ? "F" : "Chi.sq", "p-value");
+		rt.printf("%*s %8s %8s %10s %12s\n",
+		          (int) name_w, "", "edf", "Ref.df", m.is_gaussian() ? "F" : "Chi.sq", "p-value");
 
-		std::string row_fmt = lbl_fmt + " %8.3f %8.3f %10.2f %12s%s\n";
+		const char *row_fmt = "%s %8.3f %8.3f %10.2f %12s%s\n";
 
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 		{
@@ -807,8 +787,8 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 			else if (sm.p_value < 0.05) stars = " *";
 			else if (sm.p_value < 0.1) stars = " .";
 
-			rt.printf(row_fmt.c_str(),
-			          labels[i].data(), sm.edf, sm.ref_df, sm.F_stat, pbuf, stars);
+			rt.printf(row_fmt,
+			          stats::pad_label(labels[i], name_w).c_str(), sm.edf, sm.ref_df, sm.F_stat, pbuf, stars);
 		}
 		rt.printf("---\n");
 		rt.printf("Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n");
@@ -851,35 +831,26 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 		// We need w ≥ max(min, longest_group + pad, 2 + longest_term + pad)
 		// so values stay aligned regardless of which row holds the longest
 		// label.  "Residual" (8 chars) trivially fits any min ≥ 10.
-		constexpr int re_min_w = 20;
-		constexpr int re_pad = 2;
-		constexpr int re_indent = 2;
-		int name_w = re_min_w;
+		constexpr size_t re_min_w = 20;
+		constexpr size_t re_pad = 2;
+		constexpr size_t re_indent = 2;
+		size_t name_w = re_min_w;
 		for (intptr_t g = 0; g < m.random_effects.size(); g++)
 		{
 			auto &re = m.random_effects[g];
-			int gw = (int)re.group_name.size() + re_pad;
-			if (gw > name_w) name_w = gw;
-			for (intptr_t t = 0; t < re.term_names.size(); t++) {
-				int tw = re_indent + (int)re.term_names[t].size() + re_pad;
-				if (tw > name_w) name_w = tw;
-			}
+			name_w = std::max(name_w, stats::display_width(re.group_name) + re_pad);
+			name_w = std::max(name_w, re_indent + stats::label_column_width(re.term_names, 0, re_pad));
 		}
-		int term_w = name_w - re_indent;
-		std::string grp_fmt  = "%-" + std::to_string(name_w) + "s";
-		std::string term_fmt = "%-" + std::to_string(term_w) + "s";
 
 		rt.printf("Random effects:\n");
 		if (show_corr) {
-			rt.printf((grp_fmt + " %12s %12s %8s   %s\n").c_str(),
-				"Group", "Variance", "Std.Dev.", "Levels", "Corr");
+			rt.printf("%-*s %12s %12s %8s   %s\n",
+				(int) name_w, "Group", "Variance", "Std.Dev.", "Levels", "Corr");
 		} else {
-			rt.printf((grp_fmt + " %12s %12s %8s\n").c_str(),
-				"Group", "Variance", "Std.Dev.", "Levels");
+			rt.printf("%-*s %12s %12s %8s\n",
+				(int) name_w, "Group", "Variance", "Std.Dev.", "Levels");
 		}
 
-		std::string grp_row  = grp_fmt + " %12s %12s %8ld\n";
-		std::string term_row = "  " + term_fmt + " %12s %12s %8s";
 		// A variance or SD that is not zero but below 1e-4 would print as
 		// 0.0000: it is printed with 4 significant digits instead (audit
 		// A3b-F7), so that a tiny estimate (a boundary fit, which the
@@ -901,13 +872,13 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 				double sd = std::sqrt(std::max(var, 0.0));
 
 				if (t == 0) {
-					rt.printf(grp_row.c_str(),
-						re.group_name.data(), re_num(var).c_str(), re_num(sd).c_str(), (long)re.nlevels);
+					rt.printf("%s %12s %12s %8ld\n",
+						stats::pad_label(re.group_name, name_w).c_str(), re_num(var).c_str(), re_num(sd).c_str(), (long)re.nlevels);
 				} else {
 					// Indented term name, blank Levels slot, then one corr per
 					// previous term in the same group.
-					rt.printf(term_row.c_str(),
-						re.term_names[t].data(), re_num(var).c_str(), re_num(sd).c_str(), "");
+					rt.printf("  %s %12s %12s %8s",
+						stats::pad_label(re.term_names[t], name_w - re_indent).c_str(), re_num(var).c_str(), re_num(sd).c_str(), "");
 					for (intptr_t s = 0; s < t; s++) {
 						double var_s = (s < re.variance.size()) ? re.variance[s] : 0.0;
 						double denom = std::sqrt(std::max(var_s, 1e-30)
@@ -921,8 +892,7 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 		}
 
 		if (m.is_gaussian()) {
-			std::string res_fmt = grp_fmt + " %12s %12s\n";
-			rt.printf(res_fmt.c_str(), "Residual", re_num(m.rse * m.rse).c_str(), re_num(m.rse).c_str());
+			rt.printf("%-*s %12s %12s\n", (int) name_w, "Residual", re_num(m.rse * m.rse).c_str(), re_num(m.rse).c_str());
 		}
 		rt.printf("\n");
 	}

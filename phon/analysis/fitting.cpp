@@ -2619,7 +2619,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	auto dm = build_design_matrix(data, formula, rows, family, coding);
 
 	if (dm.nobs <= dm.ncol) {
-		throw error("Not enough complete observations (% rows, % parameters)", dm.nobs, dm.ncol);
+		throw error("Not enough complete observations (% row%, % parameter%)", dm.nobs, dm.nobs == 1 ? "" : "s", dm.ncol,
+		            dm.ncol == 1 ? "" : "s");
 	}
 
 	// Rank of the fixed-effects design (before smooth bases are added).
@@ -2659,11 +2660,12 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			}
 			if (count == 0) return;
 			String msg = String::format("The response '%s' of a %s model must be %s: %ld of the %ld observations used "
-			                            "are not (the first is %s, in row %ld of the data).%s",
+			                            "%s %s, in row %ld of the data).%s",
 			                            formula.response.data(), family == "binomial" ? "binomial"
 			                                                    : family == "poisson" ? "Poisson"
 			                                                    : family == "negbin" ? "negative binomial" : "beta",
-			                            rule, (long) count, (long) dm.nobs, num(dm.y[first]).data(),
+			                            rule, (long) count, (long) dm.nobs,
+			                            count == 1 ? "is not (it is" : "are not (the first is", num(dm.y[first]).data(),
 			                            (long) (rows[first] + 1), extra);
 			throw error(msg);
 		};
@@ -3708,14 +3710,16 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			}
 			const bool all = (intptr_t) sep.size() == dm.X.ncol();
 			const bool plural = sep.size() > 1;
+			const std::string these = n_boundary == 1 ? "this observation" : "these observations";
 			std::string msg;
 			if (family == "binomial")
 				msg = "the data are separated: the fitted probability of " + std::to_string(n_boundary)
-				      + " observations is numerically 0 or 1, equal to their response";
+				      + (n_boundary == 1 ? " observation is numerically 0 or 1, equal to its response"
+				                         : " observations is numerically 0 or 1, equal to their response");
 			else
 				msg = "the response is 0 in every observation of a part of the data that some coefficients describe on "
 				      "their own (the analogue of separation for counts): the fitted count of "
-				      + std::to_string(n_boundary) + " observations is numerically 0";
+				      + std::to_string(n_boundary) + (n_boundary == 1 ? " observation" : " observations") + " is numerically 0";
 			if (resolve)
 			{
 				// A Bayesian fit (bayesian_adjust): the posterior is proper and
@@ -3732,11 +3736,11 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			else if (plural)
 				msg += "; the coefficients " + names + " cannot be estimated: the likelihood keeps increasing as they "
 				       "go to infinity, so their estimates, standard errors and tests are meaningless. The other "
-				       "coefficients are valid: they are those of the fit without these observations";
+				       "coefficients are valid: they are those of the fit without " + these;
 			else
 				msg += "; the coefficient " + names + " cannot be estimated: the likelihood keeps increasing as it "
 				       "goes to infinity, so its estimate, standard error and test are meaningless. The other "
-				       "coefficients are valid: they are those of the fit without these observations";
+				       "coefficients are valid: they are those of the fit without " + these;
 			msg += ".";
 			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 			model.fit_warning.append(String(msg.data(), (intptr_t) msg.size()));
@@ -3756,9 +3760,10 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			if (model.fitted[i] <= 1e-10 || model.fitted[i] >= 1.0 - 1e-10) beyond++;
 		if (beyond > 0)
 		{
-			String msg = String::format("The fitted mean of %ld observations is closer to 0 or 1 than the beta family can be "
+			String msg = String::format("The fitted mean of %ld observation%s is closer to 0 or 1 than the beta family can be "
 			                            "evaluated: the estimates, standard errors and intervals are unreliable. Check the "
-			                            "scale of the predictors and of the offset, if there is one.", (long) beyond);
+			                            "scale of the predictors and of the offset, if there is one.", (long) beyond,
+			                            beyond == 1 ? "" : "s");
 			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 			model.fit_warning.append(msg);
 		}
@@ -3798,11 +3803,12 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			std::string msg;
 			if (family == "binomial")
 				msg = "the data are separated: the fitted probability of " + std::to_string(n_boundary)
-				      + " observations is numerically 0 or 1, equal to their response";
+				      + (n_boundary == 1 ? " observation is numerically 0 or 1, equal to its response"
+				                         : " observations is numerically 0 or 1, equal to their response");
 			else
 				msg = "the response is 0 in every observation of a part of the data that some terms describe on their "
 				      "own (the analogue of separation for counts): the fitted count of "
-				      + std::to_string(n_boundary) + " observations is numerically 0";
+				      + std::to_string(n_boundary) + (n_boundary == 1 ? " observation" : " observations") + " is numerically 0";
 			if (all)
 				msg += "; none of the terms (" + names + ") can be estimated: the likelihood keeps increasing as their "
 				       "coefficients go to infinity, so the estimates, standard errors and tests are meaningless.";
@@ -4010,11 +4016,16 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	// and these observations dominate the likelihood.
 	if (beta_near_bound > 0)
 	{
-		String msg = String::format(
-			"%ld of the %ld responses are within 1e-8 of 0 or 1: the fit uses them as they are, but their "
-			"log(y) or log(1 - y) is large, so that these observations dominate the likelihood and the estimates. "
-			"Check that they are not 0 or 1 recorded with rounding; if they are, a common remedy is to compress "
-			"the data, (y(n - 1) + 0.5)/n for n observations.", (long) beta_near_bound, (long) dm.nobs);
+		const char *text = beta_near_bound == 1
+			? "%ld of the %ld responses is within 1e-8 of 0 or 1: the fit uses it as it is, but its "
+			  "log(y) or log(1 - y) is large, so that this observation dominates the likelihood and the estimates. "
+			  "Check that it is not 0 or 1 recorded with rounding; if it is, a common remedy is to compress "
+			  "the data, (y(n - 1) + 0.5)/n for n observations."
+			: "%ld of the %ld responses are within 1e-8 of 0 or 1: the fit uses them as they are, but their "
+			  "log(y) or log(1 - y) is large, so that these observations dominate the likelihood and the estimates. "
+			  "Check that they are not 0 or 1 recorded with rounding; if they are, a common remedy is to compress "
+			  "the data, (y(n - 1) + 0.5)/n for n observations.";
+		String msg = String::format(text, (long) beta_near_bound, (long) dm.nobs);
 		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 		model.fit_warning.append(msg);
 	}

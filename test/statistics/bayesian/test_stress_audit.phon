@@ -1,0 +1,42 @@
+# =====================================================================
+# test_stress_audit.phon (Bayesian) — the separated data of the external
+# stress-test audit of 2026-12-31 (the endometrial cancer data, HG ~ NV)
+# under independent N(0, 2.5) priors on the intercept and the slope.
+#
+# Reference: the posterior integrated on a grid by the audit, in
+# ../frequentist/reference_stress_audit.json, written with the data
+# (test/data/stress_audit/) by ../frequentist/gen_reference_stress_audit.py.
+#
+# Tolerances: the rule of test_fixed_posterior.phon for separated data,
+# 0.05 exact SD for the mean, the median and the bounds, and 1 % for the
+# SD. Largest gaps measured: 0.016 SD for the mean, 0.012 SD for a bound,
+# 0.05 % for the SD (all for NV). The other checks of the audit are
+# frequentist (../frequentist/test_stress_audit.phon).
+# =====================================================================
+
+import stat_assert
+
+start_section("STRESS-TEST AUDIT OF 2026-12-31: SEPARATED DATA, BAYESIAN")
+
+var SAB_REF = load_reference(resolve_sibling("../frequentist/reference_stress_audit.json"))["separation"]["posterior"]
+var sab_prior = Prior()
+set_fixed(sab_prior, "Intercept", 0, SAB_REF["prior_sd"])
+set_fixed(sab_prior, "NV", 0, SAB_REF["prior_sd"])
+var sab = fit("HG ~ NV", load(resolve_data_path("stress_audit/separation.tsv")), "binomial", sab_prior)
+for j, name in ["intercept", "NV"] do
+    var rf = SAB_REF[name]
+    var tol = 0.05 * rf["sd"]
+    var label = "separation, " & name
+    check(label & ": mean", sab.posterior_mean[j], rf["mean"], 0.0, tol)
+    check(label & ": median", sab.posterior_median[j], rf["median"], 0.0, tol)
+    check(label & ": lower bound", sab.ci_lower[j], rf["lower"], 0.0, tol)
+    check(label & ": upper bound", sab.ci_upper[j], rf["upper"], 0.0, tol)
+    check(label & ": SD", sab.posterior_sd[j], rf["sd"], 0.0, 0.01 * rf["sd"])
+end
+if sab.converged and contains(sab.warning, "for NV, the posterior rests on the prior on one side") then
+    record_pass()
+else
+    record_fail("separation: converged " & sab.converged & ", warning '" & sab.warning & "'")
+end
+
+end_section()

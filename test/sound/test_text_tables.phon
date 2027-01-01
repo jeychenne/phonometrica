@@ -1,0 +1,174 @@
+# =====================================================================
+# test_text_tables.phon — the columns of the text tables printed by
+# summarize(), emmeans(), joint_tests() and vif() are aligned whatever
+# the labels: IPA symbols, letters with a combining mark, accented
+# letters, labels longer than the usual width of their column.
+# =====================================================================
+# Run by the ctest target "text_tables" as
+#
+#   phonometrica -r test/sound/test_text_tables.phon <phonometrica>
+#
+# from the source directory. The argument is the program itself: the
+# script runs it on this same file with the argument "print", which
+# prints the tables, and checks the text it wrote. In every table, each
+# number must end at the same character as a column of the header, and
+# the last one as the last column.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+var arguments = get_arguments()
+
+# ── The tables ───────────────────────────────────────────────────────
+
+local function print_tables()
+	# "œ̃" is the letter œ followed by a combining tilde (U+0303).
+	var vowels = ["a", "ɛ", "ɔ", "œ̃", "é_long_label_for_the_test"]
+	var f1 = []
+	var high = []
+	var vowel = []
+	var group = []
+	var speaker = []
+	var time = []
+	var n = 0
+	for s = 1 to 8 do
+		for v = 1 to 5 do
+			for k = 1 to 6 do
+				n += 1
+				append(f1, 700 - 50 * v + 20 * sin(1.7 * s) + (4 + 2 * sin(2.3 * s)) * k + 9 * sin(7.7 * n) + 5 * sin(1.3 * n))
+				append(high, if sin(5.3 * n) + 0.2 * v > 0.5 then 1 else 0 end)
+				append(vowel, vowels[v])
+				append(group, if s mod 2 == 0 then "jeune" else "âgé" end)
+				append(speaker, "S" & s)
+				append(time, k)
+			end
+		end
+	end
+	var d = create_dataset(["F1", "High", "Vowel", "Groupe", "Speaker", "Durée"], [f1, high, vowel, group, speaker, time])
+
+	var mixed = fit("F1 ~ Vowel * Groupe + (1 | Speaker)", d)
+	summarize(mixed)
+	emmeans(mixed, "Vowel", by = "Groupe", adjust = "holm", print = true)
+	emmeans(mixed, "Vowel", adjust = "holm", print = true)
+	joint_tests(mixed, print = true)
+	vif(mixed, print = true)
+	# Two random effects per speaker: the column of their correlations.
+	summarize(fit("F1 ~ Vowel + Durée + (1 + Durée | Speaker)", d))
+	# A Wald chi-square test.
+	var logit = fit("High ~ Vowel + Groupe", d, "binomial")
+	summarize(logit)
+	joint_tests(logit, print = true)
+	# Smooth terms.
+	summarize(fit("F1 ~ Vowel + s(Durée, by=Vowel, k=4)", d))
+	var bayes = fit("F1 ~ Vowel + Groupe + (1 | Speaker)", d, Prior())
+	summarize(bayes)
+	emmeans(bayes, "Vowel", adjust = "holm", print = true)
+end
+
+# ── The check ────────────────────────────────────────────────────────
+
+# The words of a line, as [text, position of the last character] (in
+# characters: a letter and its combining marks count as one).
+local function words_of(line as String)
+	var words = []
+	var word = ""
+	for i = 1 to len(line) do
+		var c = char(line, i)
+		if c == " " then
+			if word != "" then
+				append(words, [word, i - 1])
+			end
+			word = ""
+		else
+			append(word, c)
+		end
+	end
+	if word != "" then
+		append(words, [word, len(line)])
+	end
+	return words
+end
+
+local function is_number(word as String)
+	return match(Regex('^([-+]?[0-9.]+(e[-+]?[0-9]+)?|NA|Inf)$'), word) != null
+end
+
+local function ends_of(words as List)
+	var ends = []
+	for w in words do
+		append(ends, w[2])
+	end
+	return ends
+end
+
+# The problem of a row under a header, or an empty text.
+local function check_row(header as String, row as String)
+	var line = row
+	# A p-value below 0.001 has a space, and is followed by the stars.
+	replace(line, "< 0.001", "  0.001")
+	replace(line, Regex(' (\*+|\.)$'), "")
+	var columns = ends_of(words_of(header))
+	var words = words_of(line)
+	var random_effects = starts_with(header, "Group ")
+	var i = len(words)
+	var n = 0
+	while i > 0 and is_number(words[i][1]) do
+		# The correlations of the random effects have no column of their own.
+		if not (random_effects and contains("+-", left(words[i][1], 1))) then
+			n += 1
+			if not contains(columns, words[i][2]) then
+				return words[i][1] & " ends at character " & words[i][2] & ", where no column of the header ends"
+			end
+		end
+		i -= 1
+	end
+	if n == 0 then
+		return "no number found"
+	end
+	if not random_effects and last(words)[2] != last(columns) then
+		return "the row ends at character " & last(words)[2] & ", its header at " & last(columns)
+	end
+	return ""
+end
+
+local function check_tables(text as String)
+	# A header starts with spaces (an empty label) or the name of the labels,
+	# and ends with one of the last columns.
+	var is_header = Regex('^( {16}|Level |Contrast |Term |Group ).* (Pr\(>.*\)|pd|CI\.upper|upper\.CL|upper\.CrI|p\.value|p-value|SE\.factor|as\.coded|Levels|Corr)$')
+	var header = ""
+	var ntable = 0
+	var nrow = 0
+	for line in split(text, "\n") do
+		if match(is_header, line) != null then
+			header = line
+			ntable += 1
+		elsif line == "" or line == "---" or starts_with(line, "(integrated") then
+			header = ""
+		elsif header != "" then
+			nrow += 1
+			var problem = check_row(header, line)
+			assert(problem == "", "misaligned table: " & problem & "\n" & header & "\n" & line)
+		end
+	end
+	return [ntable, nrow]
+end
+
+if len(arguments) == 1 and arguments[1] == "print" then
+	print_tables()
+else
+	assert(len(arguments) == 1, "usage: phonometrica -r test_text_tables.phon <phonometrica>")
+	assert(len("œ̃") == 1 and len("âgé") == 3, "T1: the length of a text is in characters")
+	var run = run_process(arguments[1], ["-r", get_script_path(), "print"])
+	assert(run["status"] == 0, "T2: the tables could not be printed: " & run["error"])
+	# T3: the check itself finds a row that is one character too short.
+	assert(check_row("Level    emmean", "ɛ       1.2345") != "", "T3: a misaligned row is found")
+	assert(check_row("Level    emmean", "ɛ        1.2345") == "", "T3: an aligned row is accepted")
+	# T4: every table is aligned, and none was missed.
+	var counts = check_tables(run["output"])
+	assert(counts[1] == 25, "T4: 25 tables expected, got " & counts[1])
+	assert(counts[2] > 100, "T4: rows checked, got " & counts[2])
+	for label in ["Vowel[ɛ]", "Vowel[œ̃]:Groupe[âgé]", "Vowel[é_long_label_for_the_test]:Groupe[âgé]", "é_long_label_for_the_test - œ̃", "  Durée"] do
+		assert(contains(run["output"], "\n" & label & " "), "T5: a row for " & label)
+	end
+	print("text tables: all tests passed")
+end

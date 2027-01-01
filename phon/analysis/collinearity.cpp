@@ -31,6 +31,7 @@
 #include <phon/analysis/collinearity.hpp>
 #include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/predict.hpp>
+#include <phon/analysis/text_table.hpp>
 #include <phon/utils/matrix.hpp>
 
 namespace phonometrica::stats {
@@ -443,16 +444,14 @@ String format_collinearity_text(const Model &model, const CollinearityResult &r)
 	if (!w.empty()) out += str(w) + "\n";
 	out += "\n";
 
-	size_t width = 16;
-	for (intptr_t i = 0; i < r.term.size(); i++) width = std::max(width, (size_t) r.term[i].size());
-	auto left = [](std::string s, size_t w) { s.resize(std::max(w, s.size()), ' '); return s; };
+	const size_t width = label_column_width(r.term, 16);
 	auto right = [](const std::string &s, size_t w) { return std::string(s.size() < w ? w - s.size() : 0, ' ') + s; };
-	out += left("Term", width) + right("df", 6) + right("VIF", 10) + right("SE.factor", 12);
+	out += pad_label("Term", width) + right("df", 6) + right("VIF", 10) + right("SE.factor", 12);
 	if (r.interaction) out += right("as.coded", 12);
 	out += "\n";
 	for (intptr_t i = 0; i < r.term.size(); i++)
 	{
-		out += left(str(r.term[i]), width) + right(decimals(r.df[i], 0), 6) + right(vif_text(r.vif[i]), 10) +
+		out += pad_label(r.term[i], width) + right(decimals(r.df[i], 0), 6) + right(vif_text(r.vif[i]), 10) +
 		       right(decimals(r.se_factor[i], 2), 12);
 		if (r.interaction) out += right(vif_text(r.vif_coded[i]), 12);
 		out += "\n";

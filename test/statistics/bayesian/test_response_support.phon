@@ -30,8 +30,12 @@ for tag in keys(cases) do
             record_fail(label & ": fitted (converged = " & m.converged & "); an error was expected")
         catch err
             var msg = err.message
-            var parts = ["The response 'score' of a", r["rule"], r["n_bad"] & " of the 300 observations used",
-                         "(the first is " & r["first"] & ", in row " & r["row"] & " of the data)"]
+            var offending = "are not (the first is "
+            if r["n_bad"] == 1 then
+                offending = "is not (it is "
+            end
+            var parts = ["The response 'score' of a", r["rule"], r["n_bad"] & " of the 300 observations used " & offending,
+                         r["first"] & ", in row " & r["row"] & " of the data)"]
             for k = 1 to len(parts) do
                 if contains(msg, parts[k]) then
                     record_pass()

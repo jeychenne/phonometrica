@@ -1188,6 +1188,16 @@ if(WITH_APPLICATION)
                              PASS_REGULAR_EXPRESSION "signal: all tests passed")
     endif()
 
+    # The columns of the text tables of summarize(), emmeans(), joint_tests() and vif() with IPA and long labels (see
+    # test/sound/test_text_tables.phon, which runs the program given to it and reads the text that it prints).
+    if(WITH_GUI)
+        add_test(NAME text_tables COMMAND ${PROJECT_NAME} -r test/sound/test_text_tables.phon $<TARGET_FILE:${PROJECT_NAME}>
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(text_tables PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "text tables: all tests passed")
+    endif()
+
     # Headless test of projects saved by versions older than 0.9 (see tools/test_legacy_project.cpp).
     add_executable(test_legacy_project tools/test_legacy_project.cpp)
     target_link_libraries(test_legacy_project PRIVATE phon-app phon_engine)

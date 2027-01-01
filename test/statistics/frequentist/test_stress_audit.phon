@@ -1,0 +1,125 @@
+# =====================================================================
+# test_stress_audit.phon — the offline checks of the external
+# stress-test audit of 2026-12-31: data and targets of a third party,
+# computed in Python without the engine.
+#
+# References: reference_stress_audit.json, written with the data
+# (test/data/stress_audit/) by gen_reference_stress_audit.py.
+#
+#  1. Binary responses, four per speaker: the likelihood by adaptive
+#     quadrature with 1 (Laplace), 9, 25, 51 and 101 nodes. The Laplace
+#     approximation is too rough for these data, and the fit says so.
+#  2. Separated data (the endometrial cancer data, HG ~ NV): the warning
+#     names NV, and the intercept is the log odds of the other group; the
+#     same table with one response changed has finite estimates.
+#  3. Log-F0 with octave errors: least squares, and a Student t regression.
+#  4. Beta regression (Prater's gasoline yields): responses of 0 and 1 are
+#     refused, and a response of 1e-10 is fitted with a warning.
+#
+# The Bayesian fit of the separated data is in
+# ../bayesian/test_stress_audit.phon.
+#
+# Gaps measured (absolute):
+#   1. 1.5e-7 for the coefficients and the SD, 5e-13 for the
+#      log-likelihood.
+#   2. 1e-15.
+#   3. Least squares 1e-14; Student t 7e-8 for the coefficients and the
+#      scale, 4e-7 for nu (the precision of the reference), 2e-12 for the
+#      log-likelihood.
+#   4. 2e-9 for the intercept, 4e-12 for Temp, 3e-5 for phi, 1e-12 for the
+#      log-likelihood.
+# =====================================================================
+
+import stat_assert
+
+var SA_REF = load_reference(resolve_sibling("reference_stress_audit.json"))
+
+function sa_data(name as String)
+    return load(resolve_data_path("stress_audit/" & name & ".tsv"))
+end
+
+function sa_true(label as String, ok as Boolean, detail as String)
+    if ok then
+        record_pass()
+    else
+        record_fail(label & ": " & detail)
+    end
+end
+
+start_section("STRESS-TEST AUDIT OF 2026-12-31: OFFLINE CHECKS")
+
+# ── 1. Quadrature on binary responses ────────────────────────────────
+var sa_sparse = sa_data("sparse")
+for rf in SA_REF["sparse"] do
+    var nodes = rf["nodes"]
+    var label = "sparse, " & nodes & " node(s)"
+    var m = fit("Realized ~ Condition + (1 | Speaker)", sa_sparse, "binomial", quadrature = nodes)
+    var b = get_coef(m)
+    check(label & ": intercept", b[1], rf["intercept"], 0.0, 1e-5)
+    check(label & ": Condition", b[2], rf["condition"], 0.0, 1e-5)
+    check(label & ": SD of the speakers", m.ranef_sd[1], rf["sd"], 0.0, 1e-5)
+    check(label & ": log-likelihood", m.loglik, rf["loglik"], 0.0, 1e-5)
+    sa_true(label & ": converged", m.converged, "not converged")
+    if nodes == 1 then
+        sa_true(label & ": warning", contains(m.warning, "The Laplace approximation of the likelihood is not accurate enough"), "warning '" & m.warning & "'")
+    end
+    if nodes >= 25 then
+        sa_true(label & ": no warning", m.warning == "", "warning '" & m.warning & "'")
+    end
+end
+
+# ── 2. Separated data, and the control ───────────────────────────────
+var sa_sep = fit("HG ~ NV", sa_data("separation"), "binomial")
+sa_true("separation: the warning names NV", contains(sa_sep.warning, "the coefficient NV cannot be estimated"), "warning '" & sa_sep.warning & "'")
+sa_true("separation: well_identified", not sa_sep.well_identified, "true, expected false")
+check("separation: intercept", get_coef(sa_sep)[1], SA_REF["separation"]["ml_intercept"], 0.0, 1e-5)
+var sa_control = fit("HG ~ NV", sa_data("separation_control"), "binomial")
+var sa_control_ref = SA_REF["separation"]["control"]
+check("separation, control: intercept", get_coef(sa_control)[1], sa_control_ref["intercept"], 0.0, 1e-5)
+check("separation, control: NV", get_coef(sa_control)[2], sa_control_ref["NV"], 0.0, 1e-5)
+sa_true("separation, control: no warning", sa_control.warning == "", "warning '" & sa_control.warning & "'")
+sa_true("separation, control: well_identified", sa_control.well_identified, "false, expected true")
+
+# ── 3. Log-F0 with octave errors ─────────────────────────────────────
+var sa_pitch = sa_data("pitch")
+function sa_gauss(label as String, m as Object, rf as Object)
+    var b = get_coef(m)
+    check(label & ": intercept", b[1], rf["intercept"], 0.0, 1e-8)
+    check(label & ": Condition", b[2], rf["condition"], 0.0, 1e-8)
+    check(label & ": Rate", b[3], rf["rate"], 0.0, 1e-8)
+end
+sa_gauss("pitch, clean values", fit("Clean ~ Condition + Rate", sa_pitch), SA_REF["pitch"]["clean"])
+sa_gauss("pitch, observed values", fit("Observed ~ Condition + Rate", sa_pitch), SA_REF["pitch"]["observed"])
+var sa_robust = fit("Observed ~ Condition + Rate", sa_pitch, "student")
+var sa_robust_ref = SA_REF["pitch"]["student"]
+check("pitch, Student t: intercept", get_coef(sa_robust)[1], sa_robust_ref["intercept"], 0.0, 1e-6)
+check("pitch, Student t: Condition", get_coef(sa_robust)[2], sa_robust_ref["condition"], 0.0, 1e-6)
+check("pitch, Student t: Rate", get_coef(sa_robust)[3], sa_robust_ref["rate"], 0.0, 1e-6)
+check("pitch, Student t: scale", sa_robust.sigma, sa_robust_ref["scale"], 0.0, 1e-6)
+check("pitch, Student t: nu", sa_robust.nu, sa_robust_ref["nu"], 0.0, 1e-5)
+check("pitch, Student t: log-likelihood", sa_robust.loglik, sa_robust_ref["loglik"], 0.0, 1e-7)
+
+# ── 4. Beta regression ───────────────────────────────────────────────
+var SA_BETA = "Yield ~ Batch + Temp"
+var sa_gas = fit(SA_BETA, sa_data("gasoline"), "beta")
+var sa_gas_ref = SA_REF["gasoline"]
+var sa_temp = find(sa_gas.coef_names, "Temp")
+check("gasoline: intercept (batch A01)", get_coef(sa_gas)[1], sa_gas_ref["intercept_A01"], 0.0, 1e-5)
+check("gasoline: Temp", get_coef(sa_gas)[sa_temp], sa_gas_ref["temp"], 0.0, 1e-7)
+check("gasoline: phi", sa_gas.phi, sa_gas_ref["phi"], 0.0, 1e-3)
+check("gasoline: log-likelihood", sa_gas.loglik, sa_gas_ref["loglik"], 0.0, 1e-7)
+sa_true("gasoline: no warning", sa_gas.warning == "", "warning '" & sa_gas.warning & "'")
+for name in ["zero", "one"] do
+    try
+        fit(SA_BETA, sa_data("gasoline_" & name), "beta")
+        record_fail("gasoline, a response of " & name & ": fitted; an error was expected")
+    catch err
+        var expected = "strictly between 0 and 1: 1 of the 32 observations used is not"
+        sa_true("gasoline, a response of " & name & ": refused", contains(err.message, expected), "error '" & err.message & "'")
+    end
+end
+var sa_tiny = fit(SA_BETA, sa_data("gasoline_tiny"), "beta")
+sa_true("gasoline, a response of 1e-10: converged", sa_tiny.converged, "not converged")
+sa_true("gasoline, a response of 1e-10: warning", contains(sa_tiny.warning, "1 of the 32 responses is within 1e-8 of 0 or 1"), "warning '" & sa_tiny.warning & "'")
+
+end_section()

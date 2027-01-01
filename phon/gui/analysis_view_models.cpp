@@ -31,6 +31,7 @@
 #include <QMessageBox>
 #include <QStackedWidget>
 #include <phon/analysis/model_comparison.hpp>
+#include <phon/analysis/text_table.hpp>
 #include <phon/gui/add_model_values_dialog.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/model_report.hpp>
@@ -38,6 +39,18 @@
 #include <phon/gui/theme/segmented_control.hpp>
 
 namespace phonometrica {
+
+// The labels of the models in the text of a comparison, which the user can edit: their width, and the label padded to
+// the width of its column.
+static int label_width(const QString &label)
+{
+	return (int) stats::display_width(label.toStdString());
+}
+
+static std::string padded_label(const QString &label, int width)
+{
+	return stats::pad_label(label.toStdString(), (size_t) width);
+}
 
 // =====================================================================
 // Model selection
@@ -314,15 +327,14 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 		int lbl_width = 8;
 		for (int idx : indices)
 		{
-			int len = modelDisplayLabel(idx).toUtf8().size();
+			int len = label_width(modelDisplayLabel(idx));
 			if (len + 2 > lbl_width) lbl_width = len + 2;
 		}
-		std::string lbl_fmt = "%-" + std::to_string(lbl_width) + "s";
 
 		// ── Summary table: always show logLik; optionally log p(y|M), WAIC, LOO-IC ──
 		{
 			// Build header dynamically.
-			QString hdr = QString::asprintf((lbl_fmt + " %6s %12s").c_str(), "", "npar", "logLik");
+			QString hdr = QString::asprintf("%*s %6s %12s", lbl_width, "", "npar", "logLik");
 			QString sep = QString(lbl_width + 6 + 12 + 2, QChar('-'));
 
 			if (result.has_bayes_factors) {
@@ -339,15 +351,15 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 			}
 			text += hdr + QStringLiteral("\n") + sep + QStringLiteral("\n");
 
-			std::string row_base = lbl_fmt + " %6s %12.1f";
+			const char *row_base = "%s %6s %12.1f";
 
 			for (size_t i = 0; i < result.rows.size(); i++)
 			{
 				auto &row = result.rows[i];
 				QString mlabel = modelDisplayLabel(model_idx((int)i));
 
-				QString line = QString::asprintf(row_base.c_str(),
-				                                  mlabel.toUtf8().constData(),
+				QString line = QString::asprintf(row_base,
+				                                  padded_label(mlabel, lbl_width).c_str(),
 				                                  parameter_count(row.npar).toUtf8().constData(), row.loglik);
 				if (result.has_bayes_factors)
 					line += QString::asprintf(" %14.2f", row.log_marginal);
@@ -378,12 +390,11 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 			{
 				int idx_a = model_idx(pair.index_a);
 				int idx_b = model_idx(pair.index_b);
-				int len = (modelDisplayLabel(idx_a) + " vs " + modelDisplayLabel(idx_b)).toUtf8().size();
+				int len = label_width(modelDisplayLabel(idx_a) + " vs " + modelDisplayLabel(idx_b));
 				if (len + 2 > pair_width) pair_width = len + 2;
 			}
-			std::string pair_fmt = "%-" + std::to_string(pair_width) + "s";
 
-			text += QString::asprintf((pair_fmt + " %12s   %s\n").c_str(), "", "log BF", "Evidence (Kass & Raftery 1995)");
+			text += QString::asprintf("%*s %12s   %s\n", pair_width, "", "log BF", "Evidence (Kass & Raftery 1995)");
 			text += QString(pair_width + 12 + 3 + 35, QChar('-')) + QStringLiteral("\n");
 
 			auto bayes_label = [](double log_bf) -> const char * {
@@ -411,8 +422,8 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 						? QStringLiteral("favors ") + lbl_b
 						: QStringLiteral("--");
 
-				text += QString::asprintf((pair_fmt + " %12.2f   %s (%s)\n").c_str(),
-				                           plabel.toUtf8().constData(),
+				text += QString::asprintf("%s %12.2f   %s (%s)\n",
+				                           padded_label(plabel, pair_width).c_str(),
 				                           pair.log_bf,
 				                           label,
 				                           direction.toUtf8().constData());
@@ -436,13 +447,12 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 			{
 				int idx_a = model_idx(pair.index_a);
 				int idx_b = model_idx(pair.index_b);
-				int len = (modelDisplayLabel(idx_a) + " vs " + modelDisplayLabel(idx_b)).toUtf8().size();
+				int len = label_width(modelDisplayLabel(idx_a) + " vs " + modelDisplayLabel(idx_b));
 				if (len + 2 > pw) pw = len + 2;
 			}
-			std::string pw_fmt = "%-" + std::to_string(pw) + "s";
 
 			// Build header based on available ICs.
-			QString hdr = QString::asprintf(pw_fmt.c_str(), "");
+			QString hdr = QString(pw, QChar(' '));
 			QString sep;
 			if (any_have_waic) {
 				hdr += QString::asprintf(" %10s %10s", "\u0394WAIC", "SE");
@@ -465,7 +475,7 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 				int idx_b = model_idx(pair.index_b);
 				QString plabel = modelDisplayLabel(idx_a) + QStringLiteral(" vs ") + modelDisplayLabel(idx_b);
 
-				QString line = QString::asprintf(pw_fmt.c_str(), plabel.toUtf8().constData());
+				QString line = QString::fromStdString(padded_label(plabel, pw));
 				if (any_have_waic)
 				{
 					if (has_waic_pair)
@@ -572,30 +582,29 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 	int flbl_width = 8;
 	for (int idx : indices)
 	{
-		int len = modelDisplayLabel(idx).toUtf8().size();
+		int len = label_width(modelDisplayLabel(idx));
 		if (len + 2 > flbl_width) flbl_width = len + 2;
 	}
-	std::string flbl_fmt = "%-" + std::to_string(flbl_width) + "s";
 
 	// Models with smooth terms compared by their ML scores (itsadug's
 	// compareML): the score and compareML's degrees of freedom.
 	const bool ml_scores = std::any_of(result.rows.begin(), result.rows.end(),
 	                                   [](const stats::AnovaRow &r) { return std::isfinite(r.ml_score); });
-	text += QString::asprintf((flbl_fmt + " %6s %10s %10s %12s").c_str(),
-	                           "", "npar", "AIC", "BIC", "logLik");
+	text += QString::asprintf("%*s %6s %10s %10s %12s",
+	                           flbl_width, "", "npar", "AIC", "BIC", "logLik");
 	if (ml_scores) text += QString::asprintf(" %12s %6s", "ML score", "df");
 	text += QStringLiteral("\n");
 	text += QString(flbl_width + 6 + 10 + 10 + 12 + 4 + (ml_scores ? 20 : 0), QChar('-')) + QStringLiteral("\n");
 
-	std::string frow_fmt = flbl_fmt + " %6s %10.1f %10.1f %12.1f";
+	const char *frow_fmt = "%s %6s %10.1f %10.1f %12.1f";
 
 	for (auto &row : result.rows)
 	{
 		int midx = indices[row.original_index];
 		QString mlabel = modelDisplayLabel(midx);
 
-		text += QString::asprintf(frow_fmt.c_str(),
-		                           mlabel.toUtf8().constData(),
+		text += QString::asprintf(frow_fmt,
+		                           padded_label(mlabel, flbl_width).c_str(),
 		                           parameter_count(row.npar).toUtf8().constData(),
 		                           row.aic, row.bic, row.loglik);
 		if (ml_scores)
@@ -635,13 +644,12 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 			int idx_a = indices[result.rows[pair.index_a].original_index];
 			int idx_b = indices[result.rows[pair.index_b].original_index];
 			// Label is built complex-vs-simpler (idx_b vs idx_a).
-			int len = (modelDisplayLabel(idx_b) + " vs " + modelDisplayLabel(idx_a)).toUtf8().size();
+			int len = label_width(modelDisplayLabel(idx_b) + " vs " + modelDisplayLabel(idx_a));
 			if (len + 2 > fpw) fpw = len + 2;
 		}
-		std::string fpw_fmt = "%-" + std::to_string(fpw) + "s";
 
-		text += QString::asprintf((fpw_fmt + " %6s %10s %12s\n").c_str(),
-		                           "", "Df", "Chisq", "Pr(>Chisq)");
+		text += QString::asprintf("%*s %6s %10s %12s\n",
+		                           fpw, "", "Df", "Chisq", "Pr(>Chisq)");
 		text += QString(fpw + 6 + 10 + 12 + 3, QChar('-')) + QStringLiteral("\n");
 
 		for (auto &pair : result.pairs)
@@ -656,8 +664,8 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 				QString pstr = format_p(pair.p_value);
 				const char *stars = signif_stars(pair.p_value);
 
-				text += QString::asprintf((fpw_fmt + " %6.0f %10.4f   %-12s%s\n").c_str(),
-				                           plabel.toUtf8().constData(),
+				text += QString::asprintf("%s %6.0f %10.4f   %-12s%s\n",
+				                           padded_label(plabel, fpw).c_str(),
 				                           pair.df_diff,
 				                           pair.chisq,
 				                           pstr.toUtf8().constData(),
@@ -666,8 +674,8 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 			else
 			{
 				// No test: the status says why.
-				text += QString::asprintf((fpw_fmt + " %6s %10s   %s\n").c_str(),
-				                           plabel.toUtf8().constData(),
+				text += QString::asprintf("%s %6s %10s   %s\n",
+				                           padded_label(plabel, fpw).c_str(),
 				                           "--", "--", (std::string("(") + stats::lrt_status_text(pair.status) + ")").c_str());
 			}
 		}

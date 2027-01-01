@@ -291,8 +291,8 @@ static std::string pair_data_difference(const Model &a, const Model &b, int la, 
 			else j++;
 		}
 		if (common < a.nobs)
-			return both + fmt(" both have %ld observations, but %ld of them are not the same", (long) a.nobs,
-			                  (long) (a.nobs - common));
+			return both + fmt(" both have %ld observations, but %ld of them %s not the same", (long) a.nobs,
+			                  (long) (a.nobs - common), a.nobs - common == 1 ? "is" : "are");
 	}
 	if (a.y.size() == a.nobs && b.y.size() == b.nobs)
 	{
@@ -1596,19 +1596,20 @@ String format_loo_diagnostics(const Model &m, const String &prefix)
 {
 	const auto d = loo_diagnostics(m);
 	const std::string head = str(prefix);
+	auto these = [](intptr_t n) { return n == 1 ? "this observation" : "these observations"; };
 	std::string out;
 	if (d.n > 0 && d.k_above == 0)
 		out += head + fmt("Pareto k: all %ld observations below %.2f (good)\n", (long) d.n, d.k_threshold);
 	else if (d.n > 0)
 		out += head + fmt("Pareto k: %ld of %ld observations above %.2f (largest %.2f): LOO-IC may be unreliable, and so may "
-		                  "WAIC. Look at these observations.\n", (long) d.k_above, (long) d.n, d.k_threshold, d.k_max);
+		                  "WAIC. Look at %s.\n", (long) d.k_above, (long) d.n, d.k_threshold, d.k_max, these(d.k_above));
 	else if (d.n_flagged_of > 0 && !std::isfinite(m.loo_ic))
 		out += head + fmt("LOO-IC without draws: it could not be computed\n");
 	else if (d.n_flagged_of > 0 && d.flagged == 0)
 		out += head + fmt("LOO-IC without draws: no observation flagged (good)\n");
 	else if (d.n_flagged_of > 0)
-		out += head + fmt("LOO-IC without draws: %ld of %ld observations flagged: LOO-IC may be unreliable for them. Look at "
-		                  "these observations.\n", (long) d.flagged, (long) d.n_flagged_of);
+		out += head + fmt("LOO-IC without draws: %ld of %ld observations flagged: LOO-IC may be unreliable for %s. Look at "
+		                  "%s.\n", (long) d.flagged, (long) d.n_flagged_of, d.flagged == 1 ? "it" : "them", these(d.flagged));
 	const bool loo_good = std::isfinite(m.loo_ic) && ((d.n > 0 && d.k_above == 0) || (d.n_flagged_of > 0 && d.flagged == 0));
 	if (d.p_waic_above > 0)
 		out += head + fmt("p_WAIC: %ld of %ld observations above 0.4: WAIC may be unreliable%s.\n", (long) d.p_waic_above,

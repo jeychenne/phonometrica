@@ -270,6 +270,11 @@ import test_vif
 # Regression tests for the findings of the external audit of 2026-12-26 (audit-ledger.md).
 import test_external_audit
 
+# The offline checks of the external stress-test audit of 2026-12-31
+# (quadrature on binary responses, separation, pitch values with octave
+# errors, beta regression), against the audit's own Python targets.
+import test_stress_audit
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

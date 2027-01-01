@@ -29,6 +29,7 @@
 #include <boost/math/distributions/normal.hpp>
 #include <phon/analysis/collinearity.hpp>
 #include <phon/analysis/posthoc_text.hpp>
+#include <phon/analysis/text_table.hpp>
 
 namespace phonometrica::stats {
 
@@ -134,24 +135,28 @@ String format_emm_text(const Model &model, const EMMResult &emm)
 	out += "\n";
 
 	const char *value_header = trend ? "trend" : "emmean";
+	// The labels are appended on their own here and below: fmt() counts bytes,
+	// and has a buffer of limited size.
+	const size_t width = label_column_width(emm.levels, 16);
 	if (bayes)
 	{
-		out += fmt("%-16s %12s %10s %12s %12s\n", "Level", value_header, "SD", "lower.CrI", "upper.CrI");
+		out += pad_label("Level", width) + fmt(" %12s %10s %12s %12s\n", value_header, "SD", "lower.CrI", "upper.CrI");
 		for (intptr_t i = 0; i < emm.levels.size(); i++)
 		{
-			out += fmt("%-16s %12s %10s %12s %12s\n", str(emm.levels[i]).c_str(), number(emm.emmean[i]).c_str(),
-			           number(emm.se[i]).c_str(), number(emm.lower_ci[i]).c_str(), number(emm.upper_ci[i]).c_str());
+			out += pad_label(emm.levels[i], width);
+			out += fmt(" %12s %10s %12s %12s\n", number(emm.emmean[i]).c_str(), number(emm.se[i]).c_str(),
+			           number(emm.lower_ci[i]).c_str(), number(emm.upper_ci[i]).c_str());
 		}
 	}
 	else
 	{
-		out += fmt("%-16s %12s %10s %8s %12s %12s\n", "Level", value_header, "SE", "df", "lower.CL", "upper.CL");
+		out += pad_label("Level", width) + fmt(" %12s %10s %8s %12s %12s\n", value_header, "SE", "df", "lower.CL", "upper.CL");
 		for (intptr_t i = 0; i < emm.levels.size(); i++)
 		{
 			double df = (i < emm.dfs.size()) ? emm.dfs[i] : emm.df;
-			out += fmt("%-16s %12s %10s %8s %12s %12s\n", str(emm.levels[i]).c_str(), number(emm.emmean[i]).c_str(),
-			           number(emm.se[i]).c_str(), format_df(df).c_str(), number(emm.lower_ci[i]).c_str(),
-			           number(emm.upper_ci[i]).c_str());
+			out += pad_label(emm.levels[i], width);
+			out += fmt(" %12s %10s %8s %12s %12s\n", number(emm.emmean[i]).c_str(), number(emm.se[i]).c_str(),
+			           format_df(df).c_str(), number(emm.lower_ci[i]).c_str(), number(emm.upper_ci[i]).c_str());
 		}
 	}
 	out += "\n";
@@ -190,6 +195,7 @@ String format_contrast_text(const Model &model, const EMMResult &emm, const Cont
 	}
 	out += "\n";
 
+	const size_t width = label_column_width(con.label, 24);
 	if (con.is_bayesian)
 	{
 		// The credible interval of each contrast from the posterior of the
@@ -197,7 +203,8 @@ String format_contrast_text(const Model &model, const EMMResult &emm, const Cont
 		// result that does not carry it.
 		const double z = boost::math::quantile(boost::math::normal(), 0.5 + 0.5 * conf_level);
 		if (!con.posterior_note.empty()) out += str(con.posterior_note) + "\n";
-		out += fmt("%-24s %12s %10s %12s %12s %8s\n", "Contrast", "estimate", "SD", "lower.CrI", "upper.CrI", "pd");
+		out += pad_label("Contrast", width) +
+		       fmt(" %12s %10s %12s %12s %8s\n", "estimate", "SD", "lower.CrI", "upper.CrI", "pd");
 		for (intptr_t i = 0; i < con.label.size(); i++)
 		{
 			const bool zero = (size_t) i < con.identical.size() && con.identical[(size_t) i];
@@ -205,22 +212,23 @@ String format_contrast_text(const Model &model, const EMMResult &emm, const Cont
 			const bool stored = i < con.lower.size() && i < con.upper.size();
 			double lo = zero ? nan : stored ? con.lower[i] : con.estimate[i] - z * con.se[i];
 			double hi = zero ? nan : stored ? con.upper[i] : con.estimate[i] + z * con.se[i];
-			out += fmt("%-24s %12s %10s %12s %12s %8s\n", str(con.label[i]).c_str(), number(con.estimate[i]).c_str(),
-			           number(con.se[i]).c_str(), number(lo).c_str(), number(hi).c_str(),
-			           number(con.p_value[i]).c_str());
+			out += pad_label(con.label[i], width);
+			out += fmt(" %12s %10s %12s %12s %8s\n", number(con.estimate[i]).c_str(), number(con.se[i]).c_str(),
+			           number(lo).c_str(), number(hi).c_str(), number(con.p_value[i]).c_str());
 		}
 	}
 	else
 	{
 		// t against the df of each row, or z against the standard normal.
 		const char *stat = std::isinf(con.df) ? "z.ratio" : "t.ratio";
-		out += fmt("%-24s %12s %10s %8s %10s %12s\n", "Contrast", "estimate", "SE", "df", stat, "p.value");
+		out += pad_label("Contrast", width) +
+		       fmt(" %12s %10s %8s %10s %12s\n", "estimate", "SE", "df", stat, "p.value");
 		for (intptr_t i = 0; i < con.label.size(); i++)
 		{
 			double df = (i < con.dfs.size()) ? con.dfs[i] : con.df;
-			out += fmt("%-24s %12s %10s %8s %10s %12s\n", str(con.label[i]).c_str(), number(con.estimate[i]).c_str(),
-			           number(con.se[i]).c_str(), format_df(df).c_str(), number(con.stat[i]).c_str(),
-			           format_p(con.p_value[i]).c_str());
+			out += pad_label(con.label[i], width);
+			out += fmt(" %12s %10s %8s %10s %12s\n", number(con.estimate[i]).c_str(), number(con.se[i]).c_str(),
+			           format_df(df).c_str(), number(con.stat[i]).c_str(), format_p(con.p_value[i]).c_str());
 		}
 	}
 	if (!con.note.empty()) out += str(con.note) + "\n";
@@ -242,25 +250,25 @@ String format_joint_tests_text(const Model &model, const JointTestsResult &tests
 	else
 		out += "F tests.\n\n";
 
-	size_t width = 16;
-	for (intptr_t i = 0; i < tests.term.size(); i++) width = std::max(width, (size_t) tests.term[i].size());
-	const int w = (int) width;
+	const size_t width = label_column_width(tests.term, 16);
 	if (tests.chi_square)
 	{
-		out += fmt("%-*s %6s %12s %12s\n", w, "Term", "df", "Chisq", "p.value");
+		out += pad_label("Term", width) + fmt(" %6s %12s %12s\n", "df", "Chisq", "p.value");
 		for (intptr_t i = 0; i < tests.term.size(); i++)
 		{
-			out += fmt("%-*s %6.0f %12s %12s\n", w, str(tests.term[i]).c_str(), tests.df1[i],
-			           number(tests.stat[i] * tests.df1[i]).c_str(), format_p(tests.p_value[i]).c_str());
+			out += pad_label(tests.term[i], width);
+			out += fmt(" %6.0f %12s %12s\n", tests.df1[i], number(tests.stat[i] * tests.df1[i]).c_str(),
+			           format_p(tests.p_value[i]).c_str());
 		}
 	}
 	else
 	{
-		out += fmt("%-*s %6s %10s %12s %12s\n", w, "Term", "df1", "df2", "F.ratio", "p.value");
+		out += pad_label("Term", width) + fmt(" %6s %10s %12s %12s\n", "df1", "df2", "F.ratio", "p.value");
 		for (intptr_t i = 0; i < tests.term.size(); i++)
 		{
-			out += fmt("%-*s %6.0f %10s %12s %12s\n", w, str(tests.term[i]).c_str(), tests.df1[i],
-			           format_df(tests.df2[i]).c_str(), number(tests.stat[i]).c_str(), format_p(tests.p_value[i]).c_str());
+			out += pad_label(tests.term[i], width);
+			out += fmt(" %6.0f %10s %12s %12s\n", tests.df1[i], format_df(tests.df2[i]).c_str(),
+			           number(tests.stat[i]).c_str(), format_p(tests.p_value[i]).c_str());
 		}
 	}
 	out += "\n";
@@ -290,21 +298,16 @@ String format_summary_terms_text(const Model &model)
 	else
 		out += "Tests of the terms (F tests):\n";
 
-	size_t width = 24;
-	for (intptr_t i = 0; i < tests.term.size(); i++) width = std::max(width, (size_t) tests.term[i].size() + 2);
-	const int w = (int) width;
+	const size_t width = label_column_width(tests.term, 24, 2);
 	if (chi)
-		out += fmt("%-*s %8s %12s %12s\n", w, "", "df", "Chisq", "Pr(>Chisq)");
+		out += pad_label("", width) + fmt(" %8s %12s %12s\n", "df", "Chisq", "Pr(>Chisq)");
 	else
-		out += fmt("%-*s %8s %10s %12s %12s\n", w, "", "df1", "df2", "F value", "Pr(>F)");
+		out += pad_label("", width) + fmt(" %8s %10s %12s %12s\n", "df1", "df2", "F value", "Pr(>F)");
 	for (intptr_t i = 0; i < tests.term.size(); i++)
 	{
 		const double p = tests.p_value[i];
 		const char *stars = p < 0.001 ? " ***" : p < 0.01 ? " **" : p < 0.05 ? " *" : p < 0.1 ? " ." : "";
-		// The name is appended on its own: fmt() has a buffer of limited size.
-		std::string name = str(tests.term[i]);
-		name.resize(std::max(name.size(), width), ' ');
-		out += name;
+		out += pad_label(tests.term[i], width);
 		if (chi)
 			out += fmt(" %8.0f %12.3f %12s%s\n", tests.df1[i], tests.stat[i] * tests.df1[i], format_p(p).c_str(), stars);
 		else
