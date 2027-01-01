@@ -214,9 +214,9 @@ for f in ["binary", "poisson"] do
     check(f & ", s(g, bs=re): log marginal likelihood", gam.log_marginal, rf["log_marginal"], 0, 0.05)
     check(f & ", (1|g): log marginal likelihood", mixed.log_marginal, rf["log_marginal"], 0, 0.02)
     check(f & ", (1|g) against s(g, bs=re)", mixed.log_marginal, gam.log_marginal, 0, 0.05)
-    check(f & ", (1|g): WAIC without draws", mixed.waic, rf["waic"], 0, WAIC_TOL)
-    check(f & ", (1|g): LOO-IC without draws", mixed.loo_ic, rf["loo_ic"], 0, WAIC_TOL)
-    lm_true(f & ", (1|g): no Pareto k without draws", len(mixed.pareto_k) == 0 and len(mixed.loo_flagged) == mixed.nobs)
+    check(f & ", (1|g): WAIC", mixed.waic, rf["waic"], 0, WAIC_TOL)
+    check(f & ", (1|g): LOO-IC", mixed.loo_ic, rf["loo_ic"], 0, WAIC_TOL)
+    lm_true(f & ", (1|g): one Pareto k per observation, none above the threshold", len(mixed.pareto_k) == mixed.nobs and max(mixed.pareto_k) <= mixed.pareto_k_threshold)
 end
 end_section()
 

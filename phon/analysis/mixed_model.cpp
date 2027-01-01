@@ -9424,8 +9424,12 @@ static void compute_grid_waic(
 // grouping factors and the Gaussian family keep the cavity (exact for a
 // Gaussian response).
 //
-// What can make the value wrong is reported per observation (Model::
-// loo_flagged): the rule in β is too coarse for the row (its log density
+// If a row is sensitive to β, the values of every row come from weighted
+// draws of (β, θ) instead, still with the random effects integrated over (see
+// "Sensitive rows" in compute_grid_loo_without_draws).
+//
+// Without draws, what can make the value wrong is reported per observation
+// (Model::loo_flagged): the rule in β is too coarse for the row (its log density
 // without the row varies by more than LOO_SPREAD_MAX over the points in β),
 // the row is more than LOO_DIST_MAX standard deviations from its cavity
 // where the group values could not be used, or leaving it out leaves the
@@ -9438,7 +9442,11 @@ static void compute_grid_waic(
 
 static constexpr int LOO_GH_NODES = 11;
 static constexpr double LOO_DIST_MAX = 3.0;
-static constexpr double LOO_SPREAD_MAX = 4.0;
+// The spread of the log density of a row over the points in β from which the
+// values come from draws, and, where these cannot be used, that from which the
+// row is flagged (errors of 0.05 to 0.2 per row).
+static constexpr double LOO_SPREAD_DRAWS = 0.5;
+static constexpr double LOO_SPREAD_MAX = 2.0;
 // The points of the rule at which GroupPass runs (see compute_grid_loo_without_draws).
 static constexpr double LOO_CENTRE_SPACING = 1.0;
 static constexpr intptr_t LOO_CENTRES_MAX = 8;
@@ -10076,6 +10084,18 @@ static constexpr intptr_t LOO_GROUP_EXACT = 6;
 static constexpr double LOO_DEGREE5_MAX = 4e5;
 static constexpr double LOO_PSI_SPREAD = 4.0;
 static constexpr int LOO_PSI_PASSES = 3;
+// The draws of GroupPass::sample: their number, the evaluations of the
+// likelihood they may take (draws × rows × nodes) and the values they may
+// keep (draws × rows), the degrees of freedom of their t, the pairs per
+// block, and the effective sample size below which they are not used.
+static constexpr intptr_t LOO_DRAWS_MAX = 8000;
+static constexpr intptr_t LOO_DRAWS_MIN = 1000;
+static constexpr double LOO_DRAWS_WORK = 2.4e8;
+static constexpr double LOO_DRAWS_VALUES = 1.6e7;
+static constexpr int LOO_DRAWS_DF = 5;
+static constexpr intptr_t LOO_DRAWS_BLOCK = 32;
+static constexpr double LOO_DRAWS_ESS_MIN = 200.0;
+static constexpr unsigned int LOO_DRAWS_SEED = 20261231u;
 
 struct GroupPass
 {
@@ -10092,6 +10112,11 @@ struct GroupPass
 	std::function<double(const Eigen::VectorXd &)> log_prior;
 	std::vector<std::vector<intptr_t>> members;
 	bool degree5 = true;   // the rule in β (see above)
+	// For sample(): the weights of the points with p(y | θ_k) in its Laplace
+	// approximation (those of the rule here; the caller's if the rule has
+	// others), and ½ log |Var(β | θ_k, y)| of that approximation, taken here
+	// since the fit corrects these variances later (correct_beta_moments).
+	std::vector<double> laplace_w, half_log_det;
 
 	GroupPass(const HyperRuleOutput &rule_, const String &family_, const Eigen::Map<Matrix<double>> &Xm_,
 	          const Eigen::Map<ColVector<double>> &ym_, const GroupLayout &lay_, intptr_t n_, intptr_t p_, intptr_t n_chol_,
@@ -10111,6 +10136,15 @@ struct GroupPass
 		members.resize((size_t) lay.J[0]);
 		const auto &idx = *lay.group_indices[0];
 		for (intptr_t i = 0; i < n; i++) members[(size_t) idx[i]].push_back(i);
+		laplace_w = rule.w;
+		half_log_det.assign(rule.w.size(), std::numeric_limits<double>::quiet_NaN());
+		for (size_t k = 0; k < rule.w.size() && k < rule.res.size(); k++)
+		{
+			const Eigen::MatrixXd &V = rule.res[k].vcov_beta;
+			if (!(rule.w[k] > 0.0) || V.rows() != p || !V.allFinite()) continue;
+			const Eigen::LLT<Eigen::MatrixXd> llt(V);
+			if (llt.info() == Eigen::Success) half_log_det[k] = Eigen::MatrixXd(llt.matrixL()).diagonal().array().log().sum();
+		}
 	}
 
 	static bool eligible(const GroupLayout &lay, const String &family, const PriorSpec *priors, const Array<String> *coef_names)
@@ -10603,6 +10637,239 @@ struct GroupPass
 			c[(size_t) k] = run(k, nullptr, nullptr, moments ? &(*moments)[(size_t) k] : nullptr);
 		});
 		return interpolate(c);
+	}
+
+	// WAIC and LOO from weighted draws of (β, θ), for the models that have rows
+	// which the rule in β does not integrate well enough (see "Sensitive rows"
+	// in compute_grid_loo_without_draws).
+	struct Draws
+	{
+		std::vector<double> lp, lep, e1, e2;   // as in Rows, over θ too
+		std::vector<double> k;                 // the Pareto k of the ratios of each row
+		double threshold = 0;                  // the k above which the value is doubtful
+		double ess = 0;                        // effective sample size of the draws
+		intptr_t count = 0;                    // their number
+	};
+
+	// The number of draws: LOO_DRAWS_MAX, less where the likelihood is long to
+	// evaluate; 0 (none) for the largest data sets, whose rows have too little
+	// weight for the rule to be off by much.
+	intptr_t draw_count() const
+	{
+		const double nodes = std::pow((double) group_gh_nodes(lay.q[0], false), (double) lay.q[0]);
+		if ((double) n * (double) LOO_DRAWS_MIN > LOO_DRAWS_VALUES) return 0;
+		return (intptr_t) std::clamp(LOO_DRAWS_WORK / ((double) n * nodes), (double) LOO_DRAWS_MIN, (double) LOO_DRAWS_MAX);
+	}
+
+	// The values from about `count` draws. θ is one of `points`, each with a
+	// number of draws in proportion to its weight (two at least), and
+	// β = m_k + A_k z with m_k and A_k A_k' the mean and the covariance of β
+	// given θ_k, and z from a multivariate t with LOO_DRAWS_DF degrees of
+	// freedom, in antithetic pairs. The weight of a draw is the posterior over
+	// the density it comes from, up to a constant:
+	//
+	//   w̃_k / n_k × p(y, β | θ_k) / p̃(y | θ_k) × |A_k| / t(z),
+	//
+	// with w̃_k the weight of θ_k before the correction c_k (laplace_w), whose
+	// p(y | θ_k) is the Laplace approximation p̃, n_k its number of draws, and
+	// p(y, β | θ_k) with the effects of every level integrated over by
+	// GroupIntegrator. The draws thus stand for the posterior itself, not for
+	// the normal approximation of β. `apart`: the rows left out by an integral
+	// of their own in the large levels (see above).
+	// False if too few of the draws count, or if an integral fails too often.
+	// The result does not depend on `threads`: the draws are made beforehand,
+	// and the sums taken in their order.
+	bool sample(const std::vector<intptr_t> &points, const std::vector<char> &apart, intptr_t count, int threads,
+	            Draws &out) const
+	{
+		const double inf = std::numeric_limits<double>::infinity();
+		const intptr_t q = lay.q[0], J = lay.J[0];
+		if (points.empty() || laplace_w.size() != rule.w.size() || half_log_det.size() != rule.w.size()) return false;
+		double total = 0.0;
+		for (intptr_t k : points)
+		{
+			const GridPointResult &r = rule.res[(size_t) k];
+			if (r.beta.size() != p || r.u_mode.size() != J * q || r.vcov_beta.rows() != p || !r.vcov_beta.allFinite()
+			    || r.sla_delta.size() != p || !(laplace_w[(size_t) k] > 0.0) || !std::isfinite(half_log_det[(size_t) k]))
+				return false;
+			total += rule.w[(size_t) k];
+		}
+		if (!(total > 0.0)) return false;
+
+		// The draws, in blocks of one point: the work of a thread.
+		struct Block { intptr_t k, first, pairs; double log_share; };
+		std::vector<Block> blocks;
+		intptr_t S = 0;
+		for (intptr_t k : points)
+		{
+			const intptr_t pairs = std::max<intptr_t>(1, (intptr_t) std::llround(0.5 * (double) count * rule.w[(size_t) k] / total));
+			for (intptr_t a = 0; a < pairs; a += LOO_DRAWS_BLOCK)
+			{
+				const intptr_t m = std::min(LOO_DRAWS_BLOCK, pairs - a);
+				blocks.push_back({k, S, m, std::log(laplace_w[(size_t) k] / (2.0 * (double) pairs))});
+				S += 2 * m;
+			}
+		}
+		out.count = S;
+		Eigen::MatrixXd z(p, S / 2);
+		{
+			NormalStream normal(LOO_DRAWS_SEED);
+			for (intptr_t s = 0; s < S / 2; s++)
+			{
+				for (intptr_t j = 0; j < p; j++) z(j, s) = normal();
+				double chi2 = 0.0;
+				for (int c = 0; c < LOO_DRAWS_DF; c++) { const double v = normal(); chi2 += v * v; }
+				z.col(s) *= std::sqrt((double) LOO_DRAWS_DF / chi2);
+			}
+		}
+		std::vector<double> lgy((size_t) n, 0.0);
+		if (family == "poisson")
+			for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = log_gamma(ym[i] + 1.0);
+
+		// Weighted sums over draws, the weights relative to e^top, the largest of
+		// them; per row: log Σ W E[p], Σ W E[ℓ], Σ W E[ℓ²].
+		struct Sums
+		{
+			double top = -std::numeric_limits<double>::infinity();
+			std::vector<double> lep, e1, e2;
+			explicit Sums(size_t rows) : lep(rows, -std::numeric_limits<double>::infinity()), e1(rows, 0.0), e2(rows, 0.0) {}
+			// Moves the reference to `t` if it is larger; the factor of a term
+			// whose log weight is t.
+			double factor(double t)
+			{
+				if (t <= top) return std::exp(t - top);
+				const double f = std::exp(top - t);
+				for (auto &v : e1) v *= f;
+				for (auto &v : e2) v *= f;
+				top = t;
+				return 1.0;
+			}
+		};
+		std::vector<double> lw((size_t) S, -inf);          // the log weight of each draw
+		std::vector<double> t_lp((size_t) (n * S), 0.0);   // log p(y_i | y_g₋ᵢ, β, θ), row by row
+		auto run_block = [&](const Block &bl, Sums &sums) {
+			const GridPointResult &r = rule.res[(size_t) bl.k];
+			const Eigen::LLT<Eigen::MatrixXd> llt_v(r.vcov_beta.reverse());
+			if (llt_v.info() != Eigen::Success) return;
+			const Eigen::MatrixXd A = Eigen::MatrixXd(llt_v.matrixL()).reverse();   // as in run()
+			const double log_det_a = A.diagonal().array().log().sum();
+			const GroupIntegrator gi(lay, ym, n, rule.theta[(size_t) bl.k], family, n_chol, nullptr, nullptr, &lgy);
+			// The Laplace approximation of p(y | θ_k), as in run().
+			Eigen::VectorXd eta0 = Xm * r.beta;
+			if (off_ptr) eta0 += *off_ptr;
+			std::vector<Eigen::MatrixXd> dudb((size_t) J);
+			double ref = log_prior(r.beta) + half_log_det[(size_t) bl.k];
+			for (intptr_t g = 0; g < J && std::isfinite(ref); g++)
+				ref += gi.log_integral(members[(size_t) g], -1, eta0, r.u_mode.segment(g * q, q), true, &dudb[(size_t) g], &Xm);
+			if (!std::isfinite(ref)) return;
+			std::vector<double> is, mom, lep((size_t) n), e1((size_t) n), e2((size_t) n);
+			Eigen::VectorXd mode;
+			for (intptr_t s = bl.first; s < bl.first + 2 * bl.pairs; s++)
+			{
+				const Eigen::VectorXd zs = (s % 2 == 0 ? 1.0 : -1.0) * z.col(s / 2);
+				const Eigen::VectorXd db = r.sla_delta + A * zs, beta = r.beta + db;
+				eta0.noalias() = Xm * beta;
+				if (off_ptr) eta0 += *off_ptr;
+				double f = log_prior(beta);
+				for (intptr_t g = 0; g < J && std::isfinite(f); g++)
+				{
+					const auto &in = members[(size_t) g];
+					const Eigen::VectorXd u0 = r.u_mode.segment(g * q, q) + dudb[(size_t) g] * db;
+					const double full = gi.log_integral(in, -1, eta0, u0, false, nullptr, nullptr, &is, &mode, &mom);
+					f += full;
+					if (!std::isfinite(full)) break;
+					for (size_t a = 0; a < in.size(); a++)
+					{
+						const size_t i = (size_t) in[a];
+						const double without = (intptr_t) in.size() <= LOO_GROUP_EXACT || apart[i]
+						                       ? gi.log_integral(in, in[a], eta0, mode, false) : is[a];
+						t_lp[i * (size_t) S + (size_t) s] = full - without;
+						lep[i] = mom[3 * a] >= 0.0 ? std::log(mom[3 * a]) : mom[3 * a];   // see log_integral
+						e1[i] = mom[3 * a + 1];
+						e2[i] = mom[3 * a + 2];
+						if (!std::isfinite(without) || !std::isfinite(lep[i]) || !std::isfinite(e2[i])) f = -inf;
+					}
+				}
+				if (!std::isfinite(f)) continue;
+				const double l = bl.log_share + f - ref + log_det_a
+				                 + 0.5 * double(LOO_DRAWS_DF + p) * std::log1p(zs.squaredNorm() / double(LOO_DRAWS_DF));
+				lw[(size_t) s] = l;
+				const double w = sums.factor(l);
+				for (size_t i = 0; i < (size_t) n; i++)
+				{
+					sums.lep[i] = log_add_exp(sums.lep[i], l + lep[i]);
+					sums.e1[i] += w * e1[i];
+					sums.e2[i] += w * e2[i];
+				}
+			}
+		};
+		Sums all((size_t) n);
+		const intptr_t B = (intptr_t) blocks.size(), batch = 4 * std::max(threads, 1);
+		for (intptr_t b0 = 0; b0 < B; b0 += batch)
+		{
+			std::vector<Sums> part((size_t) std::min(batch, B - b0), Sums((size_t) n));
+			for_each_index(threads, (intptr_t) part.size(), [&](intptr_t b) {
+				run_block(blocks[(size_t) (b0 + b)], part[(size_t) b]);
+			});
+			for (const Sums &sm : part)
+			{
+				if (sm.top == -inf) continue;
+				const double w = all.factor(sm.top);
+				for (size_t i = 0; i < (size_t) n; i++)
+				{
+					all.lep[i] = log_add_exp(all.lep[i], sm.lep[i]);
+					all.e1[i] += w * sm.e1[i];
+					all.e2[i] += w * sm.e2[i];
+				}
+			}
+		}
+
+		if (!std::isfinite(all.top)) return false;
+		double s1 = 0.0, s2 = 0.0;
+		intptr_t failed = 0;
+		for (double v : lw)
+		{
+			if (v == -inf) failed++;
+			const double w = std::exp(v - all.top);
+			s1 += w;
+			s2 += w * w;
+		}
+		out.ess = s1 * s1 / s2;
+		if ((double) failed > 0.01 * (double) S || out.ess < LOO_DRAWS_ESS_MIN) return false;
+		out.threshold = pareto_k_threshold(S);
+		const double log_sum = all.top + std::log(s1);
+		for (auto *v : {&out.lp, &out.lep, &out.e1, &out.e2, &out.k}) v->assign((size_t) n, 0.0);
+		std::vector<char> ok((size_t) n, 0);
+		for_each_index(threads, n, [&](intptr_t ii) {
+			const size_t i = (size_t) ii;
+			out.lep[i] = all.lep[i] - log_sum;
+			out.e1[i] = all.e1[i] / s1;
+			out.e2[i] = all.e2[i] / s1;
+			// The ratios of the posterior without row i, their tail smoothed
+			// (psis.hpp); elpd_i = log E[p(y_i | y_g₋ᵢ, β, θ)] under them.
+			const double *lp = t_lp.data() + i * (size_t) S;
+			std::vector<double> lr((size_t) S), exc((size_t) psis_tail_length(S));
+			std::vector<intptr_t> order((size_t) S);
+			double top = -inf, best = -inf, sr = 0.0, sp = 0.0;
+			for (intptr_t s = 0; s < S; s++)
+			{
+				lr[(size_t) s] = lw[(size_t) s] - lp[s];
+				top = std::max(top, lr[(size_t) s]);
+			}
+			for (auto &v : lr) v -= top;
+			out.k[i] = psis_smooth_tail(lr, order, exc, (intptr_t) exc.size());
+			for (intptr_t s = 0; s < S; s++)
+				if (lr[(size_t) s] > -inf) best = std::max(best, lr[(size_t) s] + lp[s]);
+			for (intptr_t s = 0; s < S; s++)
+			{
+				if (!(lr[(size_t) s] > -inf)) continue;
+				sr += std::exp(lr[(size_t) s]);
+				sp += std::exp(lr[(size_t) s] + lp[s] - best);
+			}
+			out.lp[i] = best + std::log(sp) - std::log(sr);
+			ok[i] = std::isfinite(out.lp[i]) && std::isfinite(out.lep[i]) && std::isfinite(out.e2[i]);
+		});
+		return std::find(ok.begin(), ok.end(), 0) == ok.end();
 	}
 };
 
@@ -11554,9 +11821,52 @@ static bool compute_grid_loo_without_draws(
 		// Effective number of the reweighted points, relative to that of the points.
 		ess_i[ii] = std::exp(2.0 * acc_inv[ii] - acc_inv2[ii]) / ess_w;
 	}
+	// Sensitive rows. 1/p(y_i | y_g₋ᵢ, β, θ) grows exponentially with β where
+	// the model predicts y_i badly, and the points of the rule in β do not
+	// reach far enough to integrate it: E[1/p] came out too low, and LOO-IC and
+	// WAIC too low with it, always in this direction and with no row flagged.
+	// Measured on logistic models with (1 | g) against exact values, the error
+	// of LOO-IC was -0.3 with 2 predictors and 130 rows, -2 to -3 with 6, -5 to
+	// -7 with 9, and still -1.6 and -0.3 with 6 predictors on 400 and 3000 rows:
+	// enough to favour the model with the more predictors, or the one with the
+	// random effects over the one without, whose LOO comes from weighted draws
+	// (glm_weighted_waic_loo). If a row is sensitive (the spread of its log
+	// density over the points in β above LOO_SPREAD_DRAWS), the criteria of every
+	// row come from weighted draws of the posterior instead (GroupPass::sample),
+	// with their Pareto k in place of the flags. On the same models and on
+	// Poisson, negative binomial and random-slope ones, GAMs included, the
+	// error is then within 0.25 (test_loo_mixed.phon). Of every row: the values
+	// of the rule for the insensitive rows are off by a little in the other
+	// direction, and mixing the two left up to 0.9. Below the threshold the two
+	// differ by less than 0.05.
+	std::optional<GroupPass::Draws> draws;
+	if (gp && *std::max_element(spread_i.begin(), spread_i.end()) > LOO_SPREAD_DRAWS && gp->draw_count() > 0)
+	{
+		std::vector<intptr_t> points;
+		for (intptr_t k = 0; k < K; k++)
+			if (bulk[(size_t) k]) points.push_back(k);
+		std::vector<char> apart((size_t) n, 0);
+		for (intptr_t i = 0; i < n; i++) apart[(size_t) i] = std::abs(acc_dist[(size_t) i] / sum_w) > LOO_DIST_MAX;
+		const auto t_d = std::chrono::steady_clock::now();
+		draws.emplace();
+		const bool ok = gp->sample(points, apart, gp->draw_count(), threads, *draws);
+		if (diag)
+			std::fprintf(stderr, "PHON_DIAG_LOO %ld draws, %s, effective sample size %.1f (%.3f s)\n", (long) draws->count,
+			             ok ? "used" : "not used", draws->ess,
+			             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_d).count());
+		if (!ok) draws.reset();
+	}
+	if (draws)
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const size_t ii = (size_t) i;
+			lppd_i[ii] = draws->lep[ii];
+			pw_i[ii] = std::max(draws->e2[ii] - draws->e1[ii] * draws->e1[ii], 0.0);
+			loo_i[ii] = draws->lp[ii];
+		}
 	// Flags (see Model::loo_flagged).
-	model.loo_flagged = Array<double>(n, 0.0);
-	for (intptr_t i = 0; i < n; i++)
+	model.loo_flagged = draws ? Array<double>() : Array<double>(n, 0.0);
+	for (intptr_t i = 0; i < n && !draws; i++)
 	{
 		const size_t ii = (size_t) i;
 		const bool far = !gaussian && std::abs(acc_dist[ii] / sum_w) > LOO_DIST_MAX;
@@ -11569,9 +11879,9 @@ static bool compute_grid_loo_without_draws(
 		std::fprintf(stderr, "PHON_DIAG_LOO points %ld, ESS of the weights %.2f, sites floored %ld, group integrals at %ld "
 		             "points (%.3f s)\n", (long) K, ess_w, (long) n_floor, (long) centres.size(), t_group);
 		for (intptr_t i = 0; i < n; i++)
-			std::fprintf(stderr, "PHON_DIAG_LOO %ld y %g elpd_loo %.6f lppd %.6f p_waic %.6f share %.4f ess %.4f dist %.4f corr %d spread %.3f\n",
+			std::fprintf(stderr, "PHON_DIAG_LOO %ld y %g elpd_loo %.6f lppd %.6f p_waic %.6f share %.4f ess %.4f dist %.4f corr %d spread %.3f k %.3f\n",
 			             (long) i + 1, ym[i], loo_i[(size_t) i], lppd_i[(size_t) i], pw_i[(size_t) i],
-			             share_i[(size_t) i], ess_i[(size_t) i], acc_dist[(size_t) i] / sum_w, (int) corrected[(size_t) i], spread_i[(size_t) i]);
+			             share_i[(size_t) i], ess_i[(size_t) i], acc_dist[(size_t) i] / sum_w, (int) corrected[(size_t) i], spread_i[(size_t) i], draws ? draws->k[(size_t) i] : 0.0);
 	}
 
 	// Totals and standard errors, as compute_waic_from_loglik and
@@ -11607,9 +11917,15 @@ static bool compute_grid_loo_without_draws(
 		model.p_waic_i[i] = pw_i[(size_t) i];
 		model.elpd_loo_i[i] = loo_i[(size_t) i];
 	}
-	// No draws: no Pareto k.
+	// The Pareto k of the draws; without draws, none.
 	model.pareto_k = Array<double>();
 	model.pareto_k_threshold = std::numeric_limits<double>::quiet_NaN();
+	if (draws)
+	{
+		model.pareto_k.resize(n);
+		for (intptr_t i = 0; i < n; i++) model.pareto_k[i] = draws->k[(size_t) i];
+		model.pareto_k_threshold = draws->threshold;
+	}
 	return true;
 }
 
@@ -13409,6 +13725,7 @@ static bool inla_grid_integrate_pirls(
 	std::optional<GroupPass> gp;
 	if (GroupPass::eligible(lay, fam.name, priors, coef_names))
 		gp.emplace(rule, fam.name, Xm, ym, lay, n, p, n_chol, *priors, *coef_names, off_ptr);
+	std::vector<double> gp_c;   // c_k
 	double lml_correction = std::numeric_limits<double>::quiet_NaN();
 	if (TermPass::eligible(lay, fam.name, priors, coef_names))
 	{
@@ -13433,8 +13750,8 @@ static bool inla_grid_integrate_pirls(
 	{
 		const auto t_c = std::chrono::steady_clock::now();
 		std::vector<std::pair<Eigen::VectorXd, Eigen::MatrixXd>> mom;
-		const std::vector<double> c = gp->corrections(&mom, ev.threads);
-		lml_correction = reweight_rule(rule, c);
+		gp_c = gp->corrections(&mom, ev.threads);
+		lml_correction = reweight_rule(rule, gp_c);
 		if (std::isfinite(lml_correction)) correct_beta_moments(rule, *gp, mom, p);
 		if (diag_grid_on())
 			std::fprintf(stderr, "PHON_DIAG_GRID Laplace correction of the log marginal: %.6f (%.3f s)\n", lml_correction,
@@ -13443,6 +13760,14 @@ static bool inla_grid_integrate_pirls(
 
 	// ── 4. Summaries ─────────────────────────────────────────────
 	calibrate_rule_weights(rule, lay, n_chol);
+	if (gp)
+	{
+		// The final weights without e^{c_k}.
+		gp->laplace_w = rule.w;
+		if (std::isfinite(lml_correction))
+			for (size_t k = 0; k < rule.w.size(); k++)
+				if (rule.w[k] > 0.0) gp->laplace_w[k] *= std::exp(lml_correction - gp_c[k]);
+	}
 	const std::vector<Eigen::VectorXd> thetas = coords ? coords->to_user(rule.theta, lay) : rule.theta;
 	write_mixture_coefficients(model, rule, thetas, lay, n_chol, p);
 	write_rule_hyper_summaries(model, rule, thetas, coords ? coords->to_user(rule.dense.theta, lay) : rule.dense.theta,
@@ -13916,9 +14241,10 @@ static SatterthwaiteSetup satterthwaite_setup(const std::vector<Eigen::MatrixXd>
 
 } // anonymous namespace
 
-bool waic_loo_one_re_term(Model &model, const std::vector<double> &w, std::vector<Eigen::VectorXd> eta_mean,
+bool waic_loo_one_re_term(Model &model, const std::vector<double> &w, const std::vector<double> &laplace_w,
+                          std::vector<Eigen::VectorXd> eta_mean,
                           std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,
-                          const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y, const OneReTerm &re)
+                          const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y, const OneReTerm &re, int threads)
 {
 	const String &family = model.family;
 	const size_t K = w.size();
@@ -13982,8 +14308,9 @@ bool waic_loo_one_re_term(Model &model, const std::vector<double> &w, std::vecto
 	ColVector<double> yy = y;
 	Eigen::Map<ColVector<double>> ym(yy.data(), n);
 	const Eigen::VectorXd off = re.offset;
-	const GroupPass gp(rule, family, Xm, ym, lay, n, pf, 1, re.log_prior, off.size() == n ? &off : nullptr);
-	return compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, 1, family, nullptr, &gp);
+	GroupPass gp(rule, family, Xm, ym, lay, n, pf, 1, re.log_prior, off.size() == n ? &off : nullptr);
+	gp.laplace_w = laplace_w;
+	return compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, 1, family, nullptr, &gp, threads);
 }
 
 bool waic_loo_from_moments(Model &model, const std::vector<double> &w, std::vector<Eigen::VectorXd> eta_mean,

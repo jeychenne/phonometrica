@@ -387,6 +387,11 @@ ConditionalVariance conditional_prediction_variance(const Model &model, const Co
 // parametric coefficients and of the level effects, the covariance of the
 // parametric coefficients, the prior precision of a level effect, and the log
 // prior of the parametric coefficients (up to a constant).
+// laplace_w: the weights of the points before their correction for the Laplace
+// error in the coefficients, for the weighted draws that replace the integral
+// over the coefficients where it is not accurate enough (GroupPass::sample;
+// the Pareto k are then filled, and loo_flagged is empty). With `threads` > 1,
+// log_prior is called from several threads at once.
 struct OneReTerm
 {
 	Eigen::MatrixXd Xp;
@@ -399,9 +404,10 @@ struct OneReTerm
 	std::vector<double> precision;
 	std::function<double(const Eigen::VectorXd &)> log_prior;
 };
-bool waic_loo_one_re_term(Model &model, const std::vector<double> &w, std::vector<Eigen::VectorXd> eta_mean,
+bool waic_loo_one_re_term(Model &model, const std::vector<double> &w, const std::vector<double> &laplace_w,
+                          std::vector<Eigen::VectorXd> eta_mean,
                           std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,
-                          const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y, const OneReTerm &re);
+                          const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y, const OneReTerm &re, int threads);
 
 bool waic_loo_from_moments(Model &model, const std::vector<double> &w, std::vector<Eigen::VectorXd> eta_mean,
                            std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,

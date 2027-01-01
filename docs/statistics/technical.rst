@@ -520,8 +520,15 @@ contribute more than 0.4 to :math:`p_{\text{WAIC}}`; their number is displayed.
   them (8,000 at most) is kept with the model for the predictions and the post-hoc tests, whose bounds may therefore differ slightly from
   those of the coefficients: by about 0.03 posterior standard deviations, and 0.12 at most, in tests with 21 to 45 observations.
 - For the other models, each observation is removed analytically from the approximation of the posterior (Vehtari, Mononen, Tolvanen, Sivula
-  & Winther, 2016). There is no Pareto :math:`k`; instead, the observations for which the approximation may fail are flagged. For
-  binomial, Poisson and negative binomial models with one random term, the random effects are integrated by quadrature.
+  & Winther, 2016). There is no Pareto :math:`k`; instead, the observations for which the approximation may fail are flagged.
+
+Binomial, Poisson and negative binomial models with one random term, including GAMs with a single smooth of the form ``s(Speaker, bs=re)``,
+combine the two methods. The random effects are integrated by quadrature. If the model predicts all the observations well, the coefficients
+are also integrated by quadrature, and the observations are flagged as above. If the probability of some observations depends strongly on the
+coefficients, as is often the case with several predictors and a few hundred observations, WAIC and LOO-IC are instead computed from 1,000 to
+8,000 draws of the coefficients and the standard deviation of the random effects, weighted as above. The Pareto :math:`k` of each
+observation is then given. In the models with which this method was validated, the error of LOO-IC was less than 0.3, except for an extreme
+outlier, which was reported by its :math:`k`. In data sets with more than 16,000 observations, the quadrature is always used.
 
 **Log marginal likelihood.** It is the integral over the hyperparameters that is computed for the estimation. With three or more
 hyperparameters, and in GAMs, it contains a Monte Carlo error, which is displayed. For binomial, Poisson and negative binomial models,

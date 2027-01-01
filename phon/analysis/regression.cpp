@@ -3911,7 +3911,10 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 					full.head(pf) = b;
 					return beta_prior(phi0, full);
 				};
-				without_draws = waic_loo_one_re_term(model, w_hyper, em, ev, sw, ld, VectorXd(y), re);
+				// beta_prior may keep the smoothing parameters of its last φ: called
+				// once with phi0 first, it only reads them on the threads below.
+				re.log_prior(VectorXd::Zero(pf));
+				without_draws = waic_loo_one_re_term(model, w_hyper, w_rule, em, ev, sw, ld, VectorXd(y), re, density_threads);
 			}
 		}
 		// The cavity rests on the normal approximation of β given φ. Where the

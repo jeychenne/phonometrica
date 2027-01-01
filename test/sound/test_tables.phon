@@ -388,4 +388,25 @@ save(fx, join_path(xdir, "copy.csv"))
 assert(starts_with(read_file(join_path(xdir, "copy.csv")), "mot\t"), "T15: the extension gives the format")
 remove_directory(xdir, recursive = true)
 
+# T16: predict() reads the new data if they have not been used yet. load() does not read the file, so that no field or
+# function that opens it (nrow, for instance) can be used here before predict().
+var pdir = join_path(get_temp_directory(), "phon_tables_predict")
+if exists(pdir) then
+	remove_directory(pdir, recursive = true)
+end
+create_directory(pdir)
+var training = create_dataset(["x", "y", "g"], [[1, 2, 3, 4, 5, 6, 7, 8], [1.1, 2.3, 2.8, 4.2, 5.4, 5.9, 7.3, 8.1], ["a", "a", "b", "b", "c", "c", "d", "d"]])
+for name in ["plain", "options", "group"] do
+	to_csv(create_dataset(["x", "g"], [[2, 9], ["a", "b"]]), join_path(pdir, name & ".csv"))
+end
+var line = fit("y ~ x", training)
+var plain_fit = get_column(predict(line, load(join_path(pdir, "plain.csv"))), "Fit")
+assert(len(plain_fit) == 2 and not is_nan(plain_fit[2]), "T16: new data that are not open")
+var options_fit = get_column(predict(line, load(join_path(pdir, "options.csv")), bare = true), "Fit")
+assert(options_fit == plain_fit, "T16: the same with options")
+var grouped = fit("y ~ x + (1 | g)", training)
+var by_group = predict(grouped, load(join_path(pdir, "group.csv")), re_form = "g")
+assert(by_group.nrow == 2 and get_header(by_group, 1) == "x", "T16: the same with the random effects")
+remove_directory(pdir, recursive = true)
+
 print("tables: all tests passed")

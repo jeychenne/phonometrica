@@ -89,10 +89,14 @@ same peak and the same curvature at the peak. The approximations are *nested*, b
 that of the hyperparameters, and the results are *integrated*, i.e. averaged, over the hyperparameters. Gómez-Rubio (2020) presents the
 method in detail.
 
-Phonometrica has its own implementation of this approach. It differs from the R package R-INLA in its default priors, in the choice of the
-values over which the results are averaged, and in several corrections for the cases in which the normal approximation is not accurate enough.
-The results of the two programs are therefore similar, but not identical. The full procedure is described in
-:ref:`stat-bayesian-estimation-method`.
+The reference implementation of this method is `R-INLA <https://www.r-inla.org>`_, a package for R developed by the authors of INLA and their
+collaborators. It offers a wide range of models, including spatial and spatio-temporal models, and is used in many fields, such as
+epidemiology and ecology.
+
+The Bayesian engine of Phonometrica is inspired by R-INLA, but it is an independent implementation, based on the publications that describe the
+method. It differs from R-INLA in its default priors, in the choice of the values over which the results are averaged, and in several
+corrections for the cases in which the normal approximation is not accurate enough. The results of the two programs are therefore similar, but
+not identical. The full procedure is described in :ref:`stat-bayesian-estimation-method`.
 
 Comparison of the two methods
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

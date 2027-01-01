@@ -2264,6 +2264,7 @@ void DataTable::initialize(Runtime &rt)
 	                [append_prediction_columns, register_result_dataset, print_fit_warning, print_predict_note](Isolate &iso, const Model &model,
 	                                                                     Dataset &newdata) -> Handle<Dataset> {
 		return guarded(iso, [&] {
+			newdata.open(); // a file that has not been used yet has no column
 			stats::PredictOptions opts;
 			auto result = stats::predict_at(model, newdata, opts);
 			if (!result.ok) throw error("predict(): %", result.error);
@@ -2285,6 +2286,7 @@ void DataTable::initialize(Runtime &rt)
 	                 print_predict_note]
 	                (Isolate &iso, const Model &model, Dataset &newdata, const Table &opts_tbl) -> Handle<Dataset> {
 		return guarded(iso, [&] {
+			newdata.open();
 			auto opts = build_predict_options(opts_tbl);
 			auto result = stats::predict_at(model, newdata, opts);
 			if (!result.ok) throw error("predict(): %", result.error);

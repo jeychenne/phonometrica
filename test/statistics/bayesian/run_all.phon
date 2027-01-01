@@ -96,6 +96,12 @@ import test_fixed_posterior
 # references by integration on a grid.
 import test_loo_sparse
 
+# LOO-IC and WAIC of models with one random term and several predictors
+# (2026-12-31): the observations that are sensitive to the coefficients;
+# references by importance sampling, with the random effects integrated over
+# on a grid.
+import test_loo_mixed
+
 # Mixed models (fix batch 18, audit A5a-F3): the posterior of the variance
 # and dispersion parameters with the fixed effects integrated out, against
 # exact references from R; (1|g) against s(g, bs=re); the log marginal

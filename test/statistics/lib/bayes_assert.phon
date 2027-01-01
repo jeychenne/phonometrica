@@ -237,7 +237,12 @@ function bayes_check_fit(tag as String, model as Object, reference as Object, to
         check_within(tag & " p_LOO", model.p_loo, fit_ref["p_loo"], fit_ref["p_loo"], tol["ploo_rel"], tol["ploo_abs"])
     end
     if contains(fit_ref, "max_pareto_k") and fit_ref["max_pareto_k"] != null then
-        if len(model.pareto_k) > 0 then
+        if len(model.pareto_k) > 0 and contains(model.formula, "|") then
+            # Mixed models whose criteria come from weighted draws (GroupPass::sample): the random effects are
+            # integrated over, so that the k are not those of brms, which are higher.
+            check_within(tag & " one Pareto k per observation", len(model.pareto_k), model.nobs, 1.0, 0.0, 0.0)
+            check_within(tag & " largest Pareto k", max(max(model.pareto_k), 0), 0, 1.0, 0.0, model.pareto_k_threshold)
+        elsif len(model.pareto_k) > 0 then
             check_within(tag & " largest Pareto k", max(model.pareto_k), fit_ref["max_pareto_k"], 1.0, 0.0, tol["pareto_abs"])
         else
             # Fix batch 25: mixed models of the Gaussian, binomial, Poisson and negative binomial families compute WAIC
