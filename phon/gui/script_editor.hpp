@@ -34,6 +34,9 @@ class RenameField;
 class Runtime;
 struct ScriptDiagnostic;
 
+// Setting of the preferences: close brackets and quotation marks as they are typed (on by default).
+constexpr const char *CLOSE_PAIRS_SETTING[2] = { "script_editor", "close_pairs" };
+
 class ScriptEditor : public QsciScintilla
 {
 	Q_OBJECT
@@ -312,6 +315,19 @@ private:
 
 	void hideCallTip();
 
+	// The sign `c` has just been typed: add the sign that closes it or, if `c` is a closing sign that was added this way
+	// and that follows the caret, replace it. Nothing is added in front of a word, or in comments and the text of strings.
+	void closeTypedPair(char c);
+
+	// True if the caret is between the two signs of a pair that was closed automatically.
+	bool inEmptyPair() const;
+
+	// The signs added automatically follow the changes of the text.
+	void movePairs(long pos, long length, bool inserted);
+
+	// Forget the pairs that do not contain the caret.
+	void leavePairs();
+
 	ScriptCompleter completer();
 
 	// Show, update or hide the list of names once a key has been typed.
@@ -441,6 +457,14 @@ private:
 	bool m_in_key = false;          // the changes come from a key: the list is updated after them
 	long m_popup_caret = -1;        // the caret when the list was last updated
 	bool m_popup_on_demand = false; // the list was opened by the user
+
+	// The brackets and quotation marks that were closed automatically and that contain the caret: positions of both signs.
+	struct Pair
+	{
+		long open = 0;
+		long close = 0;
+	};
+	std::vector<Pair> m_pairs;
 
 	// The fields of the template that is being filled in, as ranges of the document.
 	struct TemplateField

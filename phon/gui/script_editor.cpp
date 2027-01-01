@@ -10,6 +10,7 @@
 #include <QToolTip>
 #include <QHelpEvent>
 #include <QRegularExpression>
+#include <phon/application/settings.hpp>
 #include <phon/gui/command_registry.hpp>
 #include <phon/gui/completion_popup.hpp>
 #include <phon/gui/help_browser.hpp>
@@ -25,6 +26,8 @@
 #include <QScrollBar>
 #include <QSet>
 #include <algorithm>
+#include <cctype>
+#include <string>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/runtime.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -132,7 +135,14 @@ ScriptEditor::ScriptEditor(QWidget *parent) :
 	connect(this, &QsciScintillaBase::SCN_MODIFIED, this,
 	        [this](int pos, int type, const char *, int length, int, int, int, int, int, int) {
 		if (type & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT))
+		{
 			moveFields(pos, length, type & SC_MOD_INSERTTEXT);
+			movePairs(pos, length, type & SC_MOD_INSERTTEXT);
+		}
+	});
+	connect(this, &QsciScintilla::cursorPositionChanged, this, [this]() {
+		if (!m_in_key)
+			leavePairs();
 	});
 	connect(this, &QsciScintilla::cursorPositionChanged, this, [this](int line, int) {
 		if (m_field < 0)
@@ -2103,17 +2113,26 @@ void ScriptEditor::keyPressEvent(QKeyEvent *e)
 	const bool erased = e->key() == Qt::Key_Backspace || e->key() == Qt::Key_Delete;
 
 	m_in_key = typed || erased;
-	if (m_field >= 0 && m_in_key)
-		beginUndoAction();
 	const bool in_field = m_field >= 0 && m_in_key;
+	const char sign = typed && e->text().size() == 1 ? e->text().at(0).toLatin1() : 0;
+	const bool paired = sign && std::string_view("()[]{}\"'").find(sign) != std::string_view::npos
+	                    && Settings::value_or(String(CLOSE_PAIRS_SETTING[0]), String(CLOSE_PAIRS_SETTING[1]), true);
+	const bool empty_pair = e->key() == Qt::Key_Backspace && !(modifiers & ~Qt::ShiftModifier) && !isReadOnly() && inEmptyPair();
+	const bool grouped = in_field || paired || empty_pair;
+	if (grouped)
+		beginUndoAction();
+	const long length = SendScintilla(SCI_GETLENGTH);
 	QsciScintilla::keyPressEvent(e);
+	if (paired)
+		closeTypedPair(sign);
+	else if (empty_pair && SendScintilla(SCI_GETLENGTH) == length - 1)
+		SendScintilla(SCI_DELETERANGE, (unsigned long) SendScintilla(SCI_GETCURRENTPOS), 1L);
 	if (typed)
 		alignTypedLine();
 	if (in_field)
-	{
 		copyField();
+	if (grouped)
 		endUndoAction();
-	}
 	m_in_key = false;
 
 	if (typed)
@@ -2123,6 +2142,99 @@ void ScriptEditor::keyPressEvent(QKeyEvent *e)
 	else if (e->key() != Qt::Key_Shift && e->key() != Qt::Key_Control && e->key() != Qt::Key_Alt && e->key() != Qt::Key_AltGr
 	         && e->key() != Qt::Key_Meta)
 		hidePopup();
+}
+
+void ScriptEditor::closeTypedPair(char c)
+{
+	const long caret = SendScintilla(SCI_GETCURRENTPOS);
+	const std::string_view text = documentText();
+	// The key may have been a shortcut.
+	if (SendScintilla(SCI_GETSELECTIONS) != 1 || !SendScintilla(SCI_GETSELECTIONEMPTY) || caret < 1 || text[size_t(caret) - 1] != c)
+		return;
+	const bool quote = c == '"' || c == '\'';
+	const std::string before(text.substr(0, size_t(caret) - 1));
+	const char next = size_t(caret) < text.size() ? text[size_t(caret)] : '\n';
+	// The text before the caret decides if a sign that follows it is code, a comment or a part of a string.
+	auto style = [&before](char sign) {
+		const TokenScan tokens = scan_script(before + sign);
+		return tokens.tokens.empty() ? ScanStyle::Default : tokens.tokens.back().style;
+	};
+	const ScanStyle typed = style(c);
+
+	leavePairs();
+	if (next == c && std::any_of(m_pairs.begin(), m_pairs.end(), [caret](const Pair &p) { return p.close == caret; })
+	    && (quote ? typed == ScanStyle::String : typed == ScanStyle::Operator || typed == ScanStyle::Interpolation))
+	{
+		SendScintilla(SCI_DELETERANGE, (unsigned long) caret, 1L);
+		return;
+	}
+
+	const bool expression = c == '{' && typed == ScanStyle::Interpolation; // in a string
+	const bool free = std::string_view(" \t\r\n)]},").find(next) != std::string_view::npos || (expression && next == '"');
+	if (!free)
+		return;
+	std::string closing;
+	if (quote)
+	{
+		const ScanStyle inside = style('a');
+		if (inside == ScanStyle::String || inside == ScanStyle::Escape || inside == ScanStyle::Comment || inside == ScanStyle::Section)
+			return;
+		const size_t n = before.size();
+		if (n >= 2 && before[n - 1] == c && before[n - 2] == c && (n == 2 || before[n - 3] != c))
+			closing.assign(3, c); // a string of several lines
+		else if (n == 0 || !(std::isalnum((unsigned char) before[n - 1]) || before[n - 1] == '_' || before[n - 1] == c
+		                     || (unsigned char) before[n - 1] >= 0x80))
+			closing.assign(1, c);
+	}
+	else if (expression || typed == ScanStyle::Operator)
+	{
+		if (c == '(' || c == '[' || c == '{')
+			closing.assign(1, c == '(' ? ')' : c == '[' ? ']' : '}');
+	}
+	if (closing.empty())
+		return;
+	SendScintilla(SCI_INSERTTEXT, (uintptr_t) caret, closing.c_str());
+	// The last pair is the innermost one.
+	for (long i = (long) closing.size() - 1; i >= 0; i--)
+		m_pairs.push_back({ caret - 1 - i, caret + i });
+}
+
+bool ScriptEditor::inEmptyPair() const
+{
+	const long caret = SendScintilla(SCI_GETCURRENTPOS);
+	return SendScintilla(SCI_GETSELECTIONEMPTY) && std::any_of(m_pairs.begin(), m_pairs.end(), [caret](const Pair &p) {
+		return p.open == caret - 1 && p.close == caret;
+	});
+}
+
+void ScriptEditor::movePairs(long pos, long length, bool inserted)
+{
+	if (inserted)
+	{
+		for (auto &p : m_pairs)
+		{
+			if (pos <= p.open)
+				p.open += length;
+			if (pos <= p.close)
+				p.close += length;
+		}
+		return;
+	}
+	auto deleted = [&](long sign) { return sign >= pos && sign < pos + length; };
+	std::erase_if(m_pairs, [&](const Pair &p) { return deleted(p.open) || deleted(p.close); });
+	for (auto &p : m_pairs)
+	{
+		if (pos < p.open)
+			p.open -= length;
+		if (pos < p.close)
+			p.close -= length;
+	}
+}
+
+void ScriptEditor::leavePairs()
+{
+	const long caret = SendScintilla(SCI_GETCURRENTPOS);
+	std::erase_if(m_pairs, [caret](const Pair &p) { return caret <= p.open || caret > p.close; });
 }
 
 
@@ -2469,14 +2581,18 @@ void ScriptEditor::insertNewLine()
 	const int opened = m_scan.lines[size_t(line)].opens;
 	QString closing; // the lines to add after the new one
 	bool split = false;
+	bool inside = false; // the closing bracket stays after the caret
 	if (opened >= 0)
 	{
 		const auto &blocks = m_scan.blocks;
 		const ScanBlock &block = blocks[size_t(opened)];
 		const QString space = indentation(block.first_line);
+		auto closer = [](char bracket) { return QString(QLatin1Char(bracket == '(' ? ')' : bracket == '[' ? ']' : '}')); };
+		// The new line may also close brackets that contain this one: `f([|])`.
+		const bool closed_next = m_scan.lines[size_t(next)].closes == opened
+		                         || (block.kind == BlockKind::Bracket && block.closed && block.end_line == next && after.startsWith(closer(block.bracket)));
 		if (after.isEmpty() && !block.closed)
 		{
-			auto closer = [](char bracket) { return QString(QLatin1Char(bracket == '(' ? ')' : bracket == '[' ? ']' : '}')); };
 			// `until` is followed by a condition, which is left to write.
 			QString word = block.kind == BlockKind::Bracket ? closer(block.bracket)
 			             : block.kind == BlockKind::Repeat ? QStringLiteral("until ") : QStringLiteral("end");
@@ -2490,9 +2606,16 @@ void ScriptEditor::insertNewLine()
 			if (block.kind != BlockKind::Bracket || before.trimmed().endsWith(QLatin1Char(block.bracket)))
 				closing = space + word;
 		}
-		else if (!after.isEmpty() && m_scan.lines[size_t(next)].closes == opened)
+		else if (!after.isEmpty() && closed_next)
 		{
+			// As above, after `f(a,` the rest of the arguments goes on the new line, with the bracket.
+			inside = block.kind == BlockKind::Bracket && !before.trimmed().endsWith(QLatin1Char(block.bracket));
 			split = true;
+		}
+		else if (block.kind != BlockKind::Bracket && !block.closed && QStringLiteral(")]}").contains(after[0]))
+		{
+			// A function in a call whose parenthesis is already closed: `apply(function(x)|)`.
+			closing = space + (block.kind == BlockKind::Repeat ? QStringLiteral("until ") : QStringLiteral("end"));
 		}
 	}
 
@@ -2507,6 +2630,12 @@ void ScriptEditor::insertNewLine()
 
 	QString space = expectedIndentation(next);
 	setIndentation(next, space);
+	if (inside)
+	{
+		const long end = SendScintilla(SCI_GETLINEENDPOSITION, (unsigned long) next);
+		const long bracket = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) (next + 1)) + indentation(next + 1).size();
+		SendScintilla(SCI_DELETERANGE, (unsigned long) end, bracket - end);
+	}
 	if (!closing.isEmpty())
 		insertAt(QStringLiteral("\n") + closing, next, (int) space.size());
 	setCursorPosition(next, (int) space.size());

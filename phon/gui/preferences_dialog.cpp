@@ -20,6 +20,7 @@
 #include <phon/application/annotation.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/preferences_dialog.hpp>
+#include <phon/gui/script_editor.hpp>
 #include <phon/gui/shortcuts_page.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/font_helpers.hpp>
@@ -242,6 +243,10 @@ QWidget *PreferencesDialog::createGeneralPage()
 	m_autohints = new QCheckBox(tr("Activate syntax hints in script views by default"));
 	m_autohints->setChecked(Settings::get_boolean("autohints"));
 	addCheck(card, m_autohints);
+
+	m_close_pairs = new QCheckBox(tr("Close brackets and quotation marks automatically"));
+	m_close_pairs->setChecked(Settings::value_or(String(CLOSE_PAIRS_SETTING[0]), String(CLOSE_PAIRS_SETTING[1]), true));
+	addCheck(card, m_close_pairs, tr("Adds the closing sign in the script editor when you type the opening one."));
 
 	// ── Speech recognition ────────────────────────────────────────────────
 	card = addSection(page, tr("Speech recognition"));
@@ -539,6 +544,7 @@ void PreferencesDialog::accept()
 	Settings::set_value(Annotation::METADATA_SETTING[0], Annotation::METADATA_SETTING[1], m_textgrid_metadata->isChecked());
 	Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String(m_table_format->currentData().toString().toUtf8().constData()));
 	Settings::set_value("autohints", m_autohints->isChecked());
+	Settings::set_value(CLOSE_PAIRS_SETTING[0], CLOSE_PAIRS_SETTING[1], m_close_pairs->isChecked());
 	Settings::set_value("restore_views", m_restore_views->isChecked());
 	Settings::set_value("concordance", "discard_empty", m_discard_empty->isChecked());
 	Settings::set_value("whisper_log", m_whisper_log->isChecked());
@@ -628,6 +634,7 @@ void PreferencesDialog::reset()
 	m_textgrid_metadata->setChecked(false);
 	m_table_format->setCurrentIndex(0);
 	m_autohints->setChecked(true);
+	m_close_pairs->setChecked(true);
 	m_discard_empty->setChecked(true);
 	m_check_for_updates->setChecked(true);
 	m_check_plugin_updates->setChecked(true);

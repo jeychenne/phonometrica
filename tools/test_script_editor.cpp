@@ -203,6 +203,14 @@ static void test_typing(ScriptEditor &e)
 	// … unless they are the start of another word.
 	check_typed("if a then\n\tb()\n\t|\nend", "endpoint = 1", "if a then\n\tb()\n\tendpoint = 1|\nend");
 	check_typed("if a then\n\tb()\n\t|\nend", "else_ = 1", "if a then\n\tb()\n\telse_ = 1|\nend");
+	// Enter in a call whose parenthesis is already closed.
+	check_typed("apply(function(x)|)", "\n", "apply(function(x)\n\t|\nend)");
+	check_typed("function f()\n\tapply(function(x)|)\nend", "\n", "function f()\n\tapply(function(x)\n\t\t|\n\tend)\nend");
+	check_typed("f(a,|)", "\n", "f(a,\n\t|)");
+	check_typed("\tf(a, g(b,|))", "\n", "\tf(a, g(b,\n\t\t|))");
+	check_typed("f(|)", "\n", "f(\n\t|\n)");
+	check_typed("\tf(g([|]))", "\n", "\tf(g([\n\t\t|\n\t]))");
+	check_typed("|", "f(g([\n", "f(g([\n\t|\n]))");
 	// Enter is undone at once.
 	typed(e, "function f()|", "\n");
 	e.undo();
@@ -607,6 +615,127 @@ static QLabel *call_tip(ScriptEditor &e)
 {
 	auto *label = e.findChild<QLabel *>("callTip");
 	return label && label->isVisible() ? label : nullptr;
+}
+
+// Brackets and quotation marks that are closed automatically.
+static void test_pairs(ScriptEditor &e)
+{
+	auto check_typed = [&e](const char *text, const char *keys, const char *expected) {
+		check_text(typed(e, QString::fromUtf8(text), QString::fromUtf8(keys)), QString::fromUtf8(expected),
+		           "pairs: " + QString::fromUtf8(expected).replace('\n', QStringLiteral("~")).toStdString());
+	};
+	auto text = [&e]() {
+		int line, index;
+		e.getCursorPosition(&line, &index);
+		QStringList lines = e.text().split('\n');
+		lines[line].insert(index, '|');
+		return lines.join('\n');
+	};
+
+	check_typed("|", "f(", "f(|)");
+	check_typed("|", "x = [", "x = [|]");
+	check_typed("|", "x = {", "x = {|}");
+	check_typed("|", "x = \"", "x = \"|\"");
+	check_typed("|", "x = '", "x = '|'");
+	check_typed("|", "f([{\"a", "f([{\"a|\"}])");
+	check_typed("|", "f([{\"a\"}])", "f([{\"a\"}])|");
+	check_typed("é = |", "f(\"é\")", "é = f(\"é\")|");
+	check_typed("f(|, 2)", "[", "f([|], 2)");
+	check_typed("|", "f({ \"a\": [1,\n2]})\n", "f({ \"a\": [1,\n\t2]})\n|");
+	// A closing sign that the editor did not add is written.
+	check_typed("f(g(x|)", ")", "f(g(x)|)");
+	check_typed("f(|)", ")", "f()|)");
+	check_typed("x = \"a|\"", "\"", "x = \"a\"|\"");
+	// Nothing in front of a word or of a string.
+	check_typed("|x", "(", "(|x");
+	check_typed("|\"a\"", "[", "[|\"a\"");
+	check_typed("x = |a\"", "\"", "x = \"|a\"");
+	// Strings and comments.
+	check_typed("|", "x = \"l'ami (a [", "x = \"l'ami (a [|\"");
+	check_typed("|", "x = 'a {\"", "x = 'a {\"|'");
+	check_typed("|", "# l'ami (\"", "# l'ami (\"|");
+	check_typed("#* |\n*#", "(", "#* (|\n*#");
+	check_typed("|", "x = \"a\\\"b\"", "x = \"a\\\"b\"|");
+	check_typed("|", "x = \"a\\{", "x = \"a\\{|\"");
+	check_typed("|", "x = \"a {", "x = \"a {|}\"");
+	check_typed("|", "x = \"a {f(b)} c\"", "x = \"a {f(b)} c\"|");
+	check_typed("|", "x = \"{a[\"b\"]}\"", "x = \"{a[\"b\"]}\"|");
+	check_typed("x = \"{a}|", "\"", "x = \"{a}\"|");
+	check_typed("x = \"{|}\"", "'", "x = \"{'|'}\"");
+	check_typed("x = a|", "'", "x = a'|");
+	// Strings of several lines.
+	check_typed("|", "x = \"\"\"", "x = \"\"\"|\"\"\"");
+	check_typed("|", "x = \"\"\"a\"\"\"", "x = \"\"\"a\"\"\"|");
+	check_typed("|", "x = '''a\nb'''", "x = '''a\nb'''|");
+	check_typed("|", "x = \"\"", "x = \"\"|");
+
+	// Backspace deletes an empty pair, but only one that was added.
+	typed(e, "|", "f([");
+	press(&e, Qt::Key_Backspace);
+	check_text(text(), "f(|)", "pairs: Backspace deletes both signs");
+	press(&e, Qt::Key_Backspace);
+	check_text(text(), "f|", "pairs: Backspace deletes the outer pair");
+	typed(e, "|", "x = \"\"\"");
+	for (int i = 0; i < 3; i++)
+		press(&e, Qt::Key_Backspace);
+	check_text(text(), "x = |", "pairs: Backspace deletes three quotation marks");
+	typed(e, "|", "f(a");
+	press(&e, Qt::Key_Backspace);
+	check_text(text(), "f(|)", "pairs: Backspace deletes a letter");
+	typed(e, "f(|)", "");
+	press(&e, Qt::Key_Backspace);
+	check_text(text(), "f|)", "pairs: Backspace with a sign that was not added");
+
+	// Undo.
+	typed(e, "f|", "(");
+	e.undo();
+	check_text(e.text(), "f", "pairs: both signs are undone together");
+	e.redo();
+	check_text(e.text(), "f()", "pairs: redone together");
+
+	// Once the caret has left the brackets, they are like any others.
+	typed(e, "|", "f(a");
+	QApplication::processEvents();
+	e.setCursorPosition(0, 0);
+	QApplication::processEvents();
+	e.setCursorPosition(0, 3);
+	press(&e, 0, ")");
+	check_text(text(), "f(a)|)", "pairs: forgotten when the caret leaves them");
+
+	// Selected text is replaced.
+	e.setText("x = abc");
+	e.setSelection(0, 4, 0, 7);
+	press(&e, 0, "[");
+	check_text(text(), "x = [|]", "pairs: selected text is replaced");
+
+	// The list of names and the signatures.
+	typed(e, "|", "print(get_event_t");
+	check_text(listed(e.completionPopup()), "get_event_text", "pairs: names before a closing sign");
+	press(&e, Qt::Key_Tab, "\t");
+	check_text(text(), "print(get_event_text|)", "pairs: the name is completed inside");
+	press(&e, 0, "(");
+	check_text(text(), "print(get_event_text(|))", "pairs: one pair of parentheses after the name");
+	check(call_tip(e) && call_tip(e)->text().contains("get_event_text"), "pairs: signature");
+	typed(e, "|", "x = \"{get_event_t");
+	check_text(listed(e.completionPopup()), "get_event_text", "pairs: names in an expression of a string");
+	press(&e, Qt::Key_Escape);
+
+	// Fields of a template.
+	typed(e, "|", "for");
+	press(&e, Qt::Key_Tab, "\t");
+	press(&e, Qt::Key_Tab, "\t");
+	check(e.selectedText() == "list", "pairs: field of a template");
+	for (QChar c : QStringLiteral("f(a"))
+		press(&e, 0, QString(c));
+	check_text(e.text().section('\n', 0, 0), "for item in f(a) do", "pairs: closed in a field");
+	press(&e, Qt::Key_Tab, "\t");
+	check_text(text(), "for item in f(a) do\n\t|\nend", "pairs: Tab leaves the field");
+
+	// Switched off.
+	Settings::set_value(CLOSE_PAIRS_SETTING[0], CLOSE_PAIRS_SETTING[1], false);
+	check_typed("|", "f(\"", "f(\"|");
+	test_typing(e);
+	Settings::set_value(CLOSE_PAIRS_SETTING[0], CLOSE_PAIRS_SETTING[1], true);
 }
 
 static void test_completion(ScriptEditor &e)
@@ -1686,6 +1815,7 @@ int main(int argc, char **argv)
 	window.activateWindow();
 	editor.setFocus();
 	test_completion(editor);
+	test_pairs(editor);
 
 	// --- Lines of the errors when a selection is run ---
 	editor.setText("var a = 1\nvar b = 2\n\tnot_declared()\n");
