@@ -15,6 +15,7 @@
 //    a model loaded from a saved analysis, which cannot be refitted, gives a message.
 //  - The fields added for these comparisons survive a save and reload, and reloaded models compare as they did before
 //    the save. A file without them opens: its LOO-IC, computed with a wrong Pareto k, is dropped.
+//  - The warning about the priors of a Bayesian fit survives a save and reload, and the report shows it (2027-01-01).
 
 #include <clocale>
 #include <cmath>
@@ -41,6 +42,7 @@
 #include <phon/application/settings.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/model_report.hpp>
+#include <phon/gui/figure_export.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/utils/file_system.hpp>
 
@@ -427,6 +429,50 @@ int main(int argc, char **argv)
 			check(text(*old, 4, 5).find("error: Model 2 selected its smoothing parameters by REML") == 0,
 			      "its frequentist GAM fitted by REML cannot be refitted by ML for a comparison");
 		}
+	}
+
+	// ── The warning about priors that do not suit the data, saved and reloaded ────────────────────────────────────────
+	{
+		auto contours = open("prior_defaults/polynomial.tsv");
+		stats::PriorSpec narrow;   // as set_fixed(prior, 0, 1) and set_fixed(prior, "Intercept", 0, 1) in a script
+		narrow.fixed_effects = stats::NormalPrior{0.0, 1.0};
+		narrow.fixed_auto = false;
+		narrow.coefficient_priors[String("Intercept")] = stats::NormalPrior{0.0, 1.0};
+		auto analysis = Handle<Analysis>::make(nullptr, contours);
+		analysis->fit("y3 ~ t + t2 + t3", "gaussian", nullptr, &priors);      // powers that are not centered
+		analysis->fit("y3 ~ t", "gaussian", nullptr, &narrow);                // priors on the wrong scale
+		analysis->fit("y3 ~ c + c2 + c3", "gaussian", nullptr, &priors);      // no warning
+		check(contains({analysis->model(0).prior_warning}, "t, t2 and t3") && contains({analysis->model(1).prior_warning}, "exceeds")
+		      && analysis->model(2).prior_warning.empty(), "the warnings about the priors");
+		QTemporaryDir tmp;
+		const QString path = QDir(tmp.path()).filePath(QStringLiteral("priors.phon-analysis"));
+		analysis->write_recovery_copy(String(path.toUtf8().constData()));
+		auto reloaded = Handle<Analysis>::make(nullptr, String(path.toUtf8().constData()));
+		try { reloaded->open(); }
+		catch (std::exception &e) { check(false, std::string("reload fails: ") + e.what()); }
+		check(reloaded->model_count() == 3, "the analysis with warnings about the priors is reloaded");
+		for (int i = 0; i < 3 && reloaded->model_count() == 3; i++)
+		{
+			const auto &before = analysis->model(i), &after = reloaded->model(i);
+			const std::string what = "model " + std::to_string(i + 1);
+			check(after.prior_warning == before.prior_warning, what + ": the same warning about the priors after a reload");
+			auto blocks = buildModelReport(after, QStringLiteral("Model"), ModelReportOptions());
+			int banners = 0;
+			for (auto &block : blocks) banners += dynamic_cast<BannerBlock *>(block.get()) != nullptr;
+			check(banners == (before.prior_warning.empty() ? 0 : 1), what + ": the banner in the report of the reloaded model");
+			if (argc > 2)   // images of the report, to look at
+			{
+				ReportView report;
+				report.resize(900, 700);
+				report.setBlocks(std::move(blocks));
+				saveFigure(QDir(QString::fromLocal8Bit(argv[2])).filePath(QStringLiteral("priors%1.png").arg(i + 1)), report.figure());
+			}
+		}
+		AnalysisView view(reloaded);
+		bool shown = false;
+		for (auto *t : view.findChildren<QPlainTextEdit *>())
+			shown = shown || t->toPlainText().contains(QStringLiteral("The default priors pull the coefficients of t, t2 and t3"));
+		check(shown, "the text summary of the reloaded model shows the warning");
 	}
 
 	// ── Fix batch 28: GAMs fitted by ML, saved and reloaded ──────────────────────────────────────────────────────────

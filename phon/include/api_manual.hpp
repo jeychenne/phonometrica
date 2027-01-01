@@ -984,7 +984,7 @@ static const struct { const char *type, *name, *description; } api_manual_fields
 	{ "Model", "hyper_posterior_sd", "Their posterior means and standard deviations" },
 	{ "Model", "hyper_ci_lower", "Limits of their 95% credible intervals" },
 	{ "Model", "hyper_ci_upper", "Limits of their 95% credible intervals" },
-	{ "Model", "prior_warning", "Message if a prior is on the wrong scale" },
+	{ "Model", "prior_warning", "Message if a prior is on the wrong scale, or if the default priors pull the coefficients of strongly correlated predictors away from the data" },
 	{ "Model", "integration_points", "Number of points used for the integration over the hyperparameters, and their effective sample size if they were sampled" },
 	{ "Model", "integration_ess", "Number of points used for the integration over the hyperparameters, and their effective sample size if they were sampled" },
 	{ "Model", "waic", "WAIC, its effective number of parameters and its standard error" },

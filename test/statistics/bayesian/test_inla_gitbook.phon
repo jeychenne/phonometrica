@@ -1,0 +1,171 @@
+# =====================================================================
+# test_inla_gitbook.phon — thirty models from Gómez-Rubio, Virgilio. 2020.
+# Bayesian Inference with INLA. Boca Raton: Chapman & Hall/CRC.
+#
+# The models are those of Chapters 2 to 13 that the engine has an exact
+# equivalent for, with data whose licence allows it (see
+# test/data/inla_gitbook/README.md): Gaussian and Poisson models without
+# random effects, with one to three random terms, with a slope, and with two
+# correlated effects. Some of them are difficult numerically: an
+# uncentered cubic polynomial, 34 B-splines, four collinear predictors for
+# 13 observations, 16 observations with two random terms, one random effect
+# per observation, and counts that are far more dispersed than the model
+# assumes. Survival models are Poisson models of the events, with the
+# logarithm of the time as an offset.
+#
+# The priors are given explicitly. The reference of each model
+# (reference_inla_gitbook.json, written by gen_reference_inla_gitbook.R) is
+# an exact posterior (numerical integration) for 28 of them, and Stan for
+# the two models with two-dimensional random effects.
+#
+# Checked: every coefficient, SD and correlation by the rule of the suite
+# (bayes_assert.phon), the log marginal likelihood, WAIC and LOO-IC. The
+# LOO-IC of the Poisson references is calculated without each observation in
+# turn. The largest gaps measured on 2027-01-01 are given with the limits below.
+#
+# The last section fits a Weibull survival model as Poisson models given its
+# shape, combined with their log marginal likelihoods, which checks that the
+# latter are comparable between models with different offsets.
+# =====================================================================
+
+import stat_assert
+import bayes_assert
+
+var GITBOOK = load_reference(resolve_sibling("reference_inla_gitbook.json"))["models"]
+
+# Limits on the criteria. Measured: log marginal 0.0003 with one or two SDs, 0.10 in `eggs` (four, sampled). WAIC and LOO-IC of the
+# models without random effects come from weighted draws: 0.88 and 0.81 (34 and 10 predictors), 0.67 in `bei_fixed`.
+var LOGM_TOL = 0.005
+var LOGM_TOL_SAMPLED = 0.2
+var CRITERIA_TOL = 1.5
+
+local function check_block(tag as String, kind as String, ref_block as Object, names as List, means, sds, lower, upper, tol as Object)
+	for i, name in ref_block["names"] do
+		var label = "{tag} {name}"
+		var s = ref_block["sd"][i]
+		var mean_found = lookup_or_fail(label, names, means, name)
+		if mean_found != null then
+			check_summary(label & " mean", mean_found, ref_block["mean"][i], s, kind, name, "mean", tol)
+			check_summary(label & " sd", lookup_or_fail(label, names, sds, name), s, s, kind, name, "sd", tol)
+			check_summary(label & " lower", lookup_or_fail(label, names, lower, name), ref_block["lower"][i], s, kind, name, "lo", tol)
+			check_summary(label & " upper", lookup_or_fail(label, names, upper, name), ref_block["upper"][i], s, kind, name, "hi", tol)
+		end
+	end
+end
+
+local function check_model(tag as String, reference as Object)
+	# PC(u, 0.01) or half-normal(u) for the SDs
+	var p = Prior()
+	set_fixed(p, 0, reference["b"])
+	if not contains(reference["formula"], "~ 0") then
+		set_fixed(p, "Intercept", 0, reference["b0"])
+	end
+	if reference["sd"] != null then
+		if reference["sd"]["type"] == "pc" then
+			set_variance(p, "pc", reference["sd"]["u"], 0.01)
+		else
+			set_variance(p, "half_normal", reference["sd"]["u"])
+		end
+	end
+	if reference["res"] != null then
+		set_residual(p, "pc", reference["res"]["u"], 0.01)
+	end
+	var m = null
+	try
+		m = fit(reference["formula"], load(resolve_data_path("inla_gitbook/" & reference["data"] & ".tsv")), reference["family"], p)
+	catch e
+		record_fail(tag & ": fit() threw exception: " & e.message)
+		return
+	end
+	if not m.converged or m.warning != "" then
+		record_fail("{tag}: converged {m.converged}, warning '{m.warning}'")
+	else
+		record_pass()
+	end
+	check_int(tag & " nobs", m.nobs, reference["nobs"])
+	var tol = if reference["method"] == "stan" then default_tolerance() else exact_tolerance() end
+	check_block(tag, "coef", reference["coef"], m.coef_names, m.posterior_mean, m.posterior_sd, m.ci_lower, m.ci_upper, tol)
+	if reference["hyper"] != null then
+		check_block(tag, "hyper", reference["hyper"], m.hyper_names, m.hyper_posterior_mean, m.hyper_posterior_sd, m.hyper_ci_lower, m.hyper_ci_upper, tol)
+	end
+	var crit = reference["fit"]
+	if crit != null then
+		# Importance sampling of the reference (Poisson): about 0.02
+		var logm_tol = if m.log_marginal_se > 0 or reference["method"] == "quadrature" then LOGM_TOL_SAMPLED else LOGM_TOL end
+		check_within(tag & " log marginal", m.log_marginal, crit["log_marginal"], 1.0, 0.0, logm_tol)
+		check_within(tag & " WAIC", m.waic, crit["waic"], 1.0, 0.0, CRITERIA_TOL)
+		check_within(tag & " LOO-IC", m.loo_ic, crit["loo_ic"], 1.0, 0.0, CRITERIA_TOL)
+	end
+end
+
+start_section("BAYESIAN MODELS FROM \"BAYESIAN INFERENCE WITH INLA\" (exact posteriors and Stan)")
+for name, reference in GITBOOK do
+	check_model(name, reference)
+end
+
+# ── Weibull survival model ─────────────────────────────────────────
+# Section 10.5.2: hazard a * t^(a - 1) * exp(eta). Given the shape a, this is a Poisson model of the events with the offset
+# a * log(t), times a / t for each event. Prior: log(a) ~ normal(0, 0.5). Reference: Stan (4 x 5,000 draws of a Weibull model with
+# censoring; Monte Carlo error of the means: 0.01 posterior SD at most). Measured: 0.02 SD with 41 values of the shape.
+var WEIBULL = {
+	"alpha": [0.97269577, 0.06650728],
+	"celltype[0squamous]": [-2.0961678, 0.29497523],
+	"celltype[adeno]": [-0.89713136, 0.24846078],
+	"celltype[large]": [-1.779715, 0.24899427],
+	"celltype[smallcell]": [-0.95871947, 0.18184305],
+	"trt[test]": [0.16426825, 0.19340186]
+}
+
+# Mean and SD of a mixture of distributions with the weights w, against a reference
+local function check_mixture(label as String, w as List, means as List, sds as List)
+	var mu = 0.0
+	for i, x in means do
+		mu += w[i] * x
+	end
+	var v = 0.0
+	for i, x in means do
+		v += w[i] * (sds[i] ^ 2 + (x - mu) ^ 2)
+	end
+	var expected = WEIBULL[label]
+	check_within("Weibull {label} mean", mu, expected[1], 1.0, 0.0, 0.06 * expected[2])
+	check_within("Weibull {label} sd", sqrt(v), expected[2], 1.0, 0.0, 0.06 * expected[2])
+end
+
+local function check_weibull()
+	var d = load(resolve_data_path("inla_gitbook/veteran.tsv"))
+	var logt = get_column(d, "logt")
+	var status = get_column(d, "status")
+	var events = 0.0
+	var sum_logt = 0.0
+	for i, s in status do
+		events += s
+		sum_logt += s * logt[i]
+	end
+	var p = Prior()
+	set_fixed(p, 0, 31.6227766016838)
+	var n = 11
+	var low = log(0.74)
+	var width = (log(1.25) - low) / (n - 1)
+	var fits = []
+	var shapes = []
+	var logs = []
+	for i = 1 to n do
+		var la = low + (i - 1) * width
+		add_column(d, exp(la) * logt, "off{i}")
+		append(fits, fit("status ~ 0 + celltype + trt + offset(off{i})", d, "poisson", p))
+		append(shapes, exp(la))
+		append(logs, fits[i].log_marginal + events * la - sum_logt - 2 * la ^ 2)
+	end
+	var top = max(Array(logs))
+	var total = 0.0
+	for x in logs do
+		total += exp(x - top)
+	end
+	var w = [exp(x - top) / total for x in logs]
+	check_mixture("alpha", w, shapes, [0.0 for x in shapes])
+	for j, term in fits[1].coef_names do
+		check_mixture(term, w, [m.posterior_mean[j] for m in fits], [m.posterior_sd[j] for m in fits])
+	end
+end
+check_weibull()
+end_section()

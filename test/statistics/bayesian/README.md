@@ -31,7 +31,10 @@ bayesian/
   where they exist: `test_fixed_posterior`, `test_stress_audit` (separated data
   of an external audit, `../frequentist/gen_reference_stress_audit.py`), `test_mixed_posterior`,
   `test_integration_rule`, `test_few_levels`, `test_log_marginal`, `test_loo_sparse`,
-  `test_loo_mixed`, `test_raw_priors`, `test_posthoc_mixture`.
+  `test_loo_mixed`, `test_raw_priors`, `test_posthoc_mixture`, and `test_inla_gitbook`
+  (thirty models from another book on R-INLA, Gómez-Rubio 2020; two of them are
+  compared with Stan. The data and their licences are in
+  `../../data/inla_gitbook/README.md`).
 - **Other R packages**: `emmeans` for marginal means (`test_posthoc`) and
   `loo` for the comparison of models (`test_comparison`).
 
@@ -39,7 +42,8 @@ The remaining tests check properties of the engine, such as the default
 priors (`test_prior_defaults`), the invariance to the units of the
 variables (`test_mixed_units`, `test_student_gam_units`), the warnings of
 large models (`test_bayesian_range`), the supported responses
-(`test_response_support`), the coding of factors by sum contrasts
+(`test_response_support`), the fitted values, R² and
+log-likelihood (`test_fitted_values`), the coding of factors by sum contrasts
 (`test_sum_contrasts_bayes`) and the storage of saved models
 (`test_posterior_storage`).
 

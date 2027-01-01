@@ -538,3 +538,67 @@ set_student_nu(pnu3, "uniform", 2, 1000)
 var st4 = pd_fit("y ~ xc", "student", pnu3)
 check("U(2, 1000): fitted", st4.nobs, 120, 0, 0)
 end_section()
+
+
+# ── 6. Default priors and powers of a predictor (2027-01-01) ───────
+# The default priors of the slopes are independent. With the powers of a
+# variable that is not centred, they pull the coefficients away from the data
+# by several standard errors, which used to go unnoticed (prior_warning). The
+# warning gives the size of the shift, calculated from the posterior alone:
+# compared here with the distance from the maximum likelihood estimates.
+start_section("PRIOR DEFAULTS: WARNING FOR STRONGLY CORRELATED PREDICTORS")
+var pd_poly = load(resolve_data_path("prior_defaults/polynomial.tsv"))
+
+local function pd_poly_warning(formula as String, family as String, prior as Object)
+    return fit(formula, pd_poly, family, prior).prior_warning
+end
+
+local function pd_silent(formula as String, family as String, prior as Object)
+    var w = pd_poly_warning(formula, family, prior)
+    if w == "" then
+        record_pass()
+    else
+        record_fail("no warning expected for {formula} ({family}): '{w}'")
+    end
+end
+
+local function pd_pulled(formula as String, names as String)
+    var m = fit(formula, pd_poly, "gaussian", Prior())
+    var ml = fit(formula, pd_poly)
+    var beta = get_coef(ml)
+    var largest = 0.0
+    for i, name in m.coef_names do
+        if name != "Intercept" then
+            largest = max(largest, abs(m.posterior_mean[i] - beta[i]) / ml.se[i])
+        end
+    end
+    if contains(m.prior_warning, "the coefficients of {names} away from the data") and contains(m.prior_warning, "center this variable") then
+        record_pass()
+    else
+        record_fail("warning expected for {formula}: '{m.prior_warning}'")
+        return
+    end
+    # "..., by up to 1.6 standard errors."
+    var text = split(split(m.prior_warning, "by up to ")[2], " standard")[1]
+    check("shift of {formula}", to_float(text), largest, 0.05, 0.06)
+end
+
+pd_pulled("y3 ~ t + t2 + t3", "t, t2 and t3")
+pd_pulled("y3 ~ ms + ms2 + ms3", "ms, ms2 and ms3")
+pd_pulled("y3 ~ t + t2 + t3 + (1 | g)", "t, t2 and t3")
+check("Student t: same warning", if contains(pd_poly_warning("y3 ~ t + t2 + t3", "student", Prior()), "t, t2 and t3") then 1 else 0 end, 1, 0, 0)
+
+pd_silent("y3 ~ c + c2 + c3", "gaussian", Prior())
+pd_silent("y3 ~ c + c2 + c3 + (1 | g)", "gaussian", Prior())
+pd_silent("y3 ~ c + c2 + c3", "student", Prior())
+pd_silent("y2 ~ t + t2", "gaussian", Prior())        # a parabola: a shift of less than 0.2 standard errors
+pd_silent("y3 ~ a + b", "gaussian", Prior())         # correlated, with coefficients of an ordinary size
+pd_silent("v3 ~ t + t2 + t3", "binomial", Prior())
+# Priors set by the user are left alone, wide or narrow
+var pd_wide = Prior()
+set_fixed(pd_wide, 0, 100000)
+pd_silent("y3 ~ t + t2 + t3", "gaussian", pd_wide)
+var pd_informative = Prior()
+set_fixed(pd_informative, 0, 500)
+pd_silent("y3 ~ t + t2 + t3", "gaussian", pd_informative)
+end_section()

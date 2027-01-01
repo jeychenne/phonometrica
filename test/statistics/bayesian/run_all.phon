@@ -90,6 +90,11 @@ import test_raw_priors
 # and beta phi in every engine; exact references from R.
 import test_fixed_posterior
 
+# The fitted values, residuals and residual SD of these models, which were
+# those of the maximum likelihood fit, and the warning about priors on the
+# wrong scale, which could not be displayed for Gaussian ones (2027-01-01).
+import test_fitted_values
+
 # LOO-IC and WAIC of binomial and Poisson models without random effects on
 # sparse data (external review of 2026-12-20): draws weighted to the
 # posterior, observations with a high Pareto k computed again; exact
@@ -191,6 +196,11 @@ import test_external_audit
 # The separated data of the external stress-test audit of 2026-12-31 under
 # independent normal priors, against the audit's integrated posterior.
 import test_stress_audit
+
+# Thirty models from Gómez-Rubio (2020), Bayesian Inference with INLA, against
+# exact posteriors (28) and Stan (2), and a Weibull survival model fitted as
+# Poisson models given its shape.
+import test_inla_gitbook
 
 # R-INLA-referenced tests: inla/initialize.phon imports test_blr,
 # test_glm, test_glmm and inla's own test_gam.

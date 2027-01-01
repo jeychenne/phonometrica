@@ -707,6 +707,8 @@ The following arrays, and the list ``coef_names``, contain one value per coeffic
 Goodness of fit
 ~~~~~~~~~~~~~~~
 
+For a Bayesian model, these values are calculated at the estimates of the posterior distribution, and therefore depend on the priors. To compare Bayesian models, use the :ref:`Bayesian criteria <bayesian-model-criteria>` instead.
+
 .. list-table::
    :header-rows: 1
    :widths: 32 68
@@ -804,7 +806,7 @@ The fields that start with ``posterior``, as well as ``ci_lower``, ``ci_upper`` 
    * - ``hyper_ci_lower``, ``hyper_ci_upper``
      - Limits of their 95% credible intervals
    * - ``prior_warning``
-     - Message if a prior is on the wrong scale
+     - Message if a prior is on the :ref:`wrong scale <prior-scale-mismatch>`, or if the default priors pull the coefficients of :ref:`strongly correlated predictors <prior-correlated-predictors>` away from the data
    * - ``integration_points``, ``integration_ess``
      - Number of points used for the integration over the hyperparameters, and their effective sample size if they were sampled (see :ref:`stat-bayesian-estimation-method`)
 
@@ -814,6 +816,8 @@ The fields that start with ``posterior``, as well as ``ci_lower``, ``ci_upper`` 
    for i, name in m.coef_names do
        print("{name}: {round(m.posterior_mean[i])} [{round(m.ci_lower[i])}, {round(m.ci_upper[i])}]")
    end
+
+.. _bayesian-model-criteria:
 
 Bayesian criteria
 ~~~~~~~~~~~~~~~~~

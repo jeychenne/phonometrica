@@ -20,6 +20,7 @@
 #include <phon/statistics/bayesian.hpp>
 #include <phon/statistics/log_gamma.hpp>
 #include <phon/statistics/family.hpp>
+#include <phon/statistics/regression.hpp>
 #include <phon/statistics/waic.hpp>
 #include <phon/statistics/psis.hpp>
 #include <phon/statistics/hyper_rule.hpp>
@@ -1108,6 +1109,42 @@ bool glm_weighted_waic_loo(Model &model, const FixedEffectPrior &fp, const Eigen
 	return true;
 }
 
+// The fit at the posterior means of the coefficients and of the residual SD: fitted values, residuals, rse, R²,
+// log-likelihood and the criteria that derive from it, residual deviance. The fit leaves those of the maximum likelihood
+// estimate, which the report, the residual plots, the scaled residuals and the check of the scale of the priors
+// (fitting.cpp) took for those of the posterior. The engines of the other Bayesian models evaluate them at their
+// estimates too. The null deviance depends on the data only. R² is that of lm() (regression.cpp): it is negative
+// if the priors hold the model further from the data than their mean is.
+void set_fit_to_posterior(Model &model)
+{
+	const Family fam = Family::from_name(model.family);
+	const intptr_t n = model.nobs, p = model.nfixed;
+	model.compute_fitted(fam.linkinv);
+	Eigen::Map<const Eigen::VectorXd> residuals(model.residuals.data(), n);
+
+	if (model.is_gaussian())
+	{
+		if (model.hyper_posterior_mean.size() == 1) model.rse = model.hyper_posterior_mean[0];
+		Eigen::VectorXd y = Eigen::Map<const Eigen::VectorXd>(model.y.data(), n);
+		if (!model.offset.empty()) y -= Eigen::Map<const Eigen::VectorXd>(model.offset.data(), n);
+		const double rss = residuals.squaredNorm();
+		model.r2 = 1.0 - rss / (y.array() - y.mean()).square().sum();
+		model.adj_r2 = 1.0 - (1.0 - model.r2) * (double(n - 1) / double(n - p));
+		if (!(model.rse > 0)) return;
+		const double var = model.rse * model.rse;
+		model.loglik = -0.5 * (double(n) * (LOG_2PI + std::log(var)) + rss / var);
+	}
+	else
+	{
+		Eigen::Map<const ColVector<double>> b(model.beta.data(), p), y(model.y.data(), n), mu(model.fitted.data(), n);
+		ColVector<double> eta = Eigen::Map<const Matrix<double>>(model.X.data(), n, p) * b;
+		if (!model.offset.empty()) eta += Eigen::Map<const ColVector<double>>(model.offset.data(), n);
+		model.loglik = fam.loglik_at(y, eta, mu);
+	}
+	model.residual_deviance = model.family == "binomial" ? -2.0 * model.loglik : residual_deviance(model.y, model.fitted, fam);
+	model.compute_information_criteria();
+}
+
 } // namespace
 
 
@@ -1144,8 +1181,10 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 		if (!gaussian_posterior(model, priors, fp, Lambda, Lambda_mu, Xm, y))
 		{
 			legacy_adjust(model, priors);
+			set_fit_to_posterior(model);
 			return;
 		}
+		set_fit_to_posterior(model);
 		model.estimation = Estimation::Bayesian;
 		model.priors = priors;
 		return;
@@ -1165,6 +1204,7 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 	if (beta_map.size() != p || !beta_map.allFinite())
 	{
 		legacy_adjust(model, priors);
+		set_fit_to_posterior(model);
 		return;
 	}
 	if (!converged)
@@ -1488,6 +1528,7 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 		}
 	}
 
+	set_fit_to_posterior(model);
 	model.estimation = Estimation::Bayesian;
 	model.priors = priors;
 }

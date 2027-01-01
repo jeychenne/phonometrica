@@ -46,3 +46,16 @@ nd$zc <- nd$z - 0.5
 nd$zk <- 1000 * nd$z
 nd$x0 <- nd$x - mean(d$x)
 w(nd, "newdata.tsv")
+
+# Contours of 12 speakers, 8 tokens each, 9 points in normalized time: a cubic curve (y3), a parabola (y2), and a voicing decision (v3).
+# The powers of time are those of t (0 to 1), of c = t - 0.5, and of ms = 40 + 160 t. a and b are correlated (r = 0.995) and not powers.
+set.seed(20270101)
+d <- expand.grid(t = seq(0, 1, length.out = 9), token = 1:8, s = 1:12)
+n <- nrow(d)
+t <- d$t
+ms <- 40 + 160 * t
+u <- rnorm(12, 0, 90)[d$s]
+a <- rnorm(n, 120, 20)
+w(data.frame(y3 = round(1500 + 1900 * t - 5200 * t^2 + 3600 * t^3 + u + rnorm(n, 0, 70), 1), y2 = round(1500 + 700 * t - 700 * t^2 + u + rnorm(n, 0, 70), 1),
+             v3 = rbinom(n, 1, plogis(-3 + 22 * t - 50 * t^2 + 31 * t^3)), t, t2 = t^2, t3 = t^3, c = t - 0.5, c2 = (t - 0.5)^2, c3 = (t - 0.5)^3,
+             ms, ms2 = ms^2, ms3 = ms^3, a = round(a, 2), b = round(a + rnorm(n, 0, 2), 2), g = sprintf("s%02d", d$s)), "polynomial.tsv")

@@ -1,0 +1,145 @@
+# =====================================================================
+# test_fitted_values.phon — the fit of Bayesian Gaussian, binomial and Poisson
+# models without random effects (fitted, residuals, rse, r2, loglik, aic, bic,
+# deviance, residual_deviance), and the warning about priors on the wrong scale.
+#
+# These fields kept the values of the maximum likelihood fit from which the
+# posterior is calculated. The residual plots and the scaled residuals
+# therefore assessed a model that did not depend on the priors, and the
+# warning, which compares the residual SD with that of the response, could not
+# be displayed for a Gaussian model without random effects. Found on
+# 2027-01-01 with models from Gómez-Rubio (2020), Bayesian Inference with INLA.
+#
+# The priors are much too narrow on purpose, so that the posterior is far
+# from the maximum likelihood fit. Everything is calculated again from the
+# posterior means: no reference file.
+# =====================================================================
+
+import stat_assert
+
+local function check_true(label as String, ok as Boolean)
+	if ok then
+		record_pass()
+	else
+		record_fail(label)
+	end
+end
+
+# A model with one numeric predictor: fitted and residuals against the posterior means. `offset` is a column, or "".
+local function check_fitted(tag as String, m as Model, data, response as String, predictor as String, offset as String)
+	var y = get_column(data, response)
+	var x = get_column(data, predictor)
+	var b = m.posterior_mean
+	var gap = 0.0
+	var gap_residual = 0.0
+	for i = 1 to m.nobs do
+		var mu = b[1] + b[2] * x[i]
+		if offset != "" then
+			mu += get_column(data, offset)[i]
+		end
+		if m.family == "poisson" then
+			mu = exp(mu)
+		elsif m.family == "binomial" then
+			mu = 1 / (1 + exp(-mu))
+		end
+		gap = max(gap, abs(m.fitted[i] - mu) / (1 + abs(mu)))
+		gap_residual = max(gap_residual, abs(m.residuals[i] - (y[i] - mu)) / (1 + abs(mu)))
+	end
+	check_true("{tag}: fitted values, relative gap {gap}", gap < 1e-10)
+	check_true("{tag}: residuals, relative gap {gap_residual}", gap_residual < 1e-10)
+end
+
+# The statistics of the fit, calculated again from the fitted values that check_fitted() has verified (and from rse)
+local function check_statistics(tag as String, m as Model, data, response as String)
+	var y = get_column(data, response)
+	var n = m.nobs
+	var ll = 0.0
+	var deviance = 0.0
+	var rss = 0.0
+	var tss = 0.0
+	var centre = mean(y)
+	for i = 1 to n do
+		var mu = m.fitted[i]
+		rss += (y[i] - mu) ^ 2
+		tss += (y[i] - centre) ^ 2
+		if m.family == "gaussian" then
+			ll -= 0.5 * log(2 * PI) + log(m.rse) + 0.5 * ((y[i] - mu) / m.rse) ^ 2
+		elsif m.family == "poisson" then
+			ll += y[i] * log(mu) - mu
+			for k = 2 to to_int(y[i]) do
+				ll -= log(k)
+			end
+			deviance += 2 * ((if y[i] > 0 then y[i] * log(y[i] / mu) else 0.0 end) - (y[i] - mu))
+		else
+			ll += if y[i] == 1 then log(mu) else log(1 - mu) end
+		end
+	end
+	var k = 2
+	if m.family == "gaussian" then
+		k = 3
+		deviance = rss
+		check("{tag}: R2", m.r2, 1 - rss / tss, 1e-10, 1e-12)
+		check("{tag}: adjusted R2", m.adj_r2, 1 - rss / (n - 2) / (tss / (n - 1)), 1e-10, 1e-12)
+	elsif m.family == "binomial" then
+		deviance = -2 * ll
+	end
+	check("{tag}: log-likelihood", m.loglik, ll, 1e-10, 0)
+	check("{tag}: AIC", m.aic, -2 * ll + 2 * k, 1e-10, 0)
+	check("{tag}: BIC", m.bic, -2 * ll + log(n) * k, 1e-10, 0)
+	check("{tag}: deviance", m.deviance, -2 * ll, 1e-10, 0)
+	check("{tag}: residual deviance", m.residual_deviance, deviance, 1e-10, 0)
+end
+
+# Largest difference between the fitted values of two models
+local function distance(a as Model, b as Model)
+	var d = 0.0
+	for i = 1 to a.nobs do
+		d = max(d, abs(a.fitted[i] - b.fitted[i]))
+	end
+	return d
+end
+
+start_section("FITTED VALUES AND RESIDUALS OF BAYESIAN MODELS WITHOUT RANDOM EFFECTS")
+var sleep = load(resolve_data_path("inla_gitbook/sleep.tsv"))
+var sids = load(resolve_data_path("inla_gitbook/sids.tsv"))
+var veteran = load(resolve_data_path("inla_gitbook/veteran.tsv"))
+
+# Priors that hold the slope near zero; `narrow` holds the intercept there as well
+var slope = Prior()
+set_fixed(slope, 0, 0.001)
+var narrow = Prior()
+set_fixed(narrow, 0, 0.001)
+set_fixed(narrow, "Intercept", 0, 0.001)
+
+for name, prior in { "default priors": Prior(), "narrow prior of the slope": slope, "narrow priors": narrow } do
+	var g = fit("Reaction ~ Days", sleep, "gaussian", prior)
+	check_fitted("gaussian, " & name, g, sleep, "Reaction", "Days", "")
+	check_true("gaussian, {name}: rse {g.rse}, posterior {g.hyper_posterior_mean[1]}", g.rse == g.hyper_posterior_mean[1])
+	check_statistics("gaussian, " & name, g, sleep, "Reaction")
+	var po = fit("SID74 ~ NWPROP74 + offset(logE)", sids, "poisson", prior)
+	check_fitted("poisson, " & name, po, sids, "SID74", "NWPROP74", "logE")
+	check_statistics("poisson, " & name, po, sids, "SID74")
+	var bi = fit("status ~ logt", veteran, "binomial", prior)
+	check_fitted("binomial, " & name, bi, veteran, "status", "logt", "")
+	check_statistics("binomial, " & name, bi, veteran, "status")
+end
+
+# The narrow priors do change the fitted values (otherwise the checks above prove nothing), and the default ones hardly do
+check_true("gaussian: far from maximum likelihood", distance(fit("Reaction ~ Days", sleep, "gaussian", narrow), fit("Reaction ~ Days", sleep)) > 0.2)
+check_true("gaussian: near maximum likelihood", distance(fit("Reaction ~ Days", sleep, "gaussian", Prior()), fit("Reaction ~ Days", sleep)) < 0.001)
+check_true("poisson: far from maximum likelihood", distance(fit("SID74 ~ NWPROP74 + offset(logE)", sids, "poisson", slope), fit("SID74 ~ NWPROP74 + offset(logE)", sids, "poisson")) > 5)
+
+# The likelihood at the posterior means is below its maximum, which does not depend on the priors, and so is R2
+check_true("gaussian: log-likelihood and R2 below those of maximum likelihood", fit("Reaction ~ Days", sleep, "gaussian", narrow).loglik < fit("Reaction ~ Days", sleep).loglik - 10 and fit("Reaction ~ Days", sleep, "gaussian", narrow).r2 < 0)
+check_true("the null deviance does not depend on the priors", fit("status ~ logt", veteran, "binomial", narrow).null_deviance == fit("status ~ logt", veteran, "binomial").null_deviance)
+
+# The scaled residuals of a model whose priors exclude the data show it
+check_true("scaled residuals, default priors", scaled_residuals(fit("Reaction ~ Days", sleep, "gaussian", Prior()))["ks_p"] > 0.05)
+check_true("scaled residuals, narrow priors", scaled_residuals(fit("Reaction ~ Days", sleep, "gaussian", narrow))["ks_p"] < 0.001)
+end_section()
+
+start_section("WARNING ABOUT PRIORS ON THE WRONG SCALE (GAUSSIAN MODELS)")
+check_true("default priors", fit("Reaction ~ Days", sleep, "gaussian", Prior()).prior_warning == "")
+check_true("narrow priors", contains(fit("Reaction ~ Days", sleep, "gaussian", narrow).prior_warning, "exceeds"))
+check_true("narrow priors, Student t", contains(fit("Reaction ~ Days", sleep, "student", narrow).prior_warning, "exceeds"))
+end_section()

@@ -1131,6 +1131,9 @@ void Analysis::write()
 		// them when the analysis is reopened. A file written before they were saved has none.
 		if (!m.fit_warning.empty())
 			add_data_node(mn, "FitWarning", m.fit_warning);
+		// That of a Bayesian fit whose priors do not suit the data, likewise.
+		if (!m.prior_warning.empty())
+			add_data_node(mn, "PriorWarning", m.prior_warning);
 		if (!m.optimizer.empty())
 			add_data_node(mn, "Optimizer", m.optimizer);
 		// Frequentist estimation method (REML for GAMs and LMMs; GCV for GAMs
@@ -1726,6 +1729,7 @@ void Analysis::load()
 					else if (name == "Niter")    m.niter = (int)String(text).to_int();
 					else if (name == "Converged") m.converged = (str(text) == str("true"));
 					else if (name == "FitWarning") m.fit_warning = String(text);
+					else if (name == "PriorWarning") m.prior_warning = String(text);
 					else if (name == "Optimizer") m.optimizer = String(text);
 					else if (name == "FitMethod")
 					{

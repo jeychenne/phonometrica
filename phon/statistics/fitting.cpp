@@ -4701,32 +4701,22 @@ static void check_prior_scale_mismatch(Model &model,
 	// on the logit or log scale where N(0, 10) is a loose prior by default.
 	if (family != "gaussian" && family != "student") return;
 
-	// Resolve the residual / scale parameter σ.  Storage differs by family
-	// and by whether random effects are present:
-	//   - Student (any):        model.sigma is populated during the fit
-	//   - Gaussian fixed-effect: model.rse holds residual SE on the link scale
-	//   - Gaussian mixed:       hyper_posterior_mean[hyper_names == "sd(residual)"]
+	// The residual / scale parameter σ: model.sigma in a Student model, and the posterior mean of sd(residual) in every
+	// Gaussian one (that of the maximum likelihood fit does not depend on the priors).
 	double sigma = 0;
 	if (family == "student")
 	{
 		sigma = model.sigma;
 	}
-	else  // gaussian
+	else
 	{
-		if (formula.has_random_effects())
+		for (intptr_t k = 0; k < model.hyper_names.size(); k++)
 		{
-			for (intptr_t k = 0; k < model.hyper_names.size(); k++)
+			if (model.hyper_names[k] == String("sd(residual)"))
 			{
-				if (model.hyper_names[k] == String("sd(residual)"))
-				{
-					sigma = model.hyper_posterior_mean[k];
-					break;
-				}
+				sigma = model.hyper_posterior_mean[k];
+				break;
 			}
-		}
-		else
-		{
-			sigma = model.rse;
 		}
 	}
 	if (!(sigma > 0) || !std::isfinite(sigma)) return;
@@ -4817,6 +4807,131 @@ static void check_prior_scale_mismatch(Model &model,
 }
 
 
+// The variance inflation factors of the parametric columns other than the intercept (0 for the intercept); infinite if
+// they are exactly collinear.
+static Eigen::VectorXd column_vif(const Model &model, intptr_t p)
+{
+	const intptr_t n = model.X.nrow();
+	Eigen::VectorXd vif = Eigen::VectorXd::Zero(p);
+	std::vector<intptr_t> cols;
+	for (intptr_t j = 0; j < p; j++)
+		if (model.coef_names[j] != String("Intercept")) cols.push_back(j);
+	const intptr_t q = (intptr_t) cols.size();
+	if (q < 2) return vif;
+	Eigen::MatrixXd Z(n, q);
+	for (intptr_t k = 0; k < q; k++)
+	{
+		Eigen::Map<const Eigen::VectorXd> x(model.X.data() + cols[(size_t) k] * n, n);
+		Z.col(k) = x.array() - x.mean();
+		const double norm = Z.col(k).norm();
+		if (norm > 0) Z.col(k) /= norm;
+	}
+	Eigen::LLT<Eigen::MatrixXd> llt(Z.transpose() * Z);
+	const double inf = std::numeric_limits<double>::infinity();
+	if (llt.info() != Eigen::Success)
+	{
+		for (intptr_t j : cols) vif[j] = inf;
+		return vif;
+	}
+	const Eigen::MatrixXd R_inv = llt.solve(Eigen::MatrixXd::Identity(q, q));
+	for (intptr_t k = 0; k < q; k++) vif[cols[(size_t) k]] = std::isfinite(R_inv(k, k)) ? R_inv(k, k) : inf;
+	return vif;
+}
+
+
+// Post-fit diagnostic: default priors that pull the slopes of collinear predictors away from the data.
+//
+// The default prior of a slope, N(0, 2.5 sd(y) / sd(x)), is weak if the predictors are more or less independent. The
+// coefficients of nearly collinear predictors can be much larger and compensate each other, which independent priors
+// treat as implausible. The powers of a variable that is not centred (t, t², t³ with t from 0 to 1) are the typical
+// case: the curve is flattened, while the residual SD hardly changes, so that check_prior_scale_mismatch does not see
+// it.
+//
+// With V the posterior covariance of the coefficients b, Λ the precision of their prior and μ its mean, the estimate
+// without the priors is, to the second order, b + H⁻¹Λ(b − μ), where H = V⁻¹ − Λ is the information of the data. With
+// V = LL' and M = L'ΛL, whose eigenvalues are the share of the prior in each direction (0 to 1), H⁻¹ = L(I − M)⁻¹L'.
+// This holds for every family and design, and needs no other fit.
+//
+// The shift is measured in standard errors of the estimate without priors. For a single coefficient it is
+// |b₀|/s √(m(1 − m)), b₀ the estimate without priors, s the prior SD and m the share of the prior: scarce data alone do
+// not raise it. Calibration (2027-01-01): at most 0.23 in the models of the Bayesian test suite with default priors,
+// separated data and absurd offsets apart, which have warnings of their own; 0.25 with quadratic and logistic
+// polynomials that are not centred; 0.03 with centred ones; 1.1 to 8.8 with cubic ones that are not. Priors that the
+// user has set are left alone.
+static void check_default_prior_pull(Model &model, const PriorSpec &priors)
+{
+	constexpr double MAX_SHIFT = 0.5;
+	constexpr double COLLINEAR_VIF = 10.0;
+	constexpr size_t MAX_NAMES = 6;
+	const intptr_t p = model.nfixed;
+	if (!model.prior_warning.empty() || !priors.fixed_auto || p < 2 || !model.converged) return;
+	if (model.beta.size() < p || model.coef_names.size() < p || !model.has_vcov() || model.vcov.ndim() != 2
+	    || model.vcov.nrow() < p || model.vcov.ncol() < p || model.X.empty() || model.X.ndim() != 2
+	    || model.X.nrow() != model.nobs || model.X.ncol() < p)
+		return;
+
+	// Coefficients in units of their posterior SD
+	Eigen::VectorXd d(p), b(p);
+	for (intptr_t j = 0; j < p; j++)
+	{
+		const double v = model.vcov(j, j);
+		if (!(v > 0) || !std::isfinite(v) || !std::isfinite(model.beta[j])) return;
+		d[j] = std::sqrt(v);
+		b[j] = model.beta[j];
+	}
+	Eigen::MatrixXd V(p, p);
+	for (intptr_t i = 0; i < p; i++)
+		for (intptr_t j = 0; j < p; j++) V(i, j) = 0.5 * (model.vcov(i, j) + model.vcov(j, i)) / (d[i] * d[j]);
+	Eigen::LLT<Eigen::MatrixXd> llt(V);
+	if (llt.info() != Eigen::Success) return;
+	const Eigen::MatrixXd L = llt.matrixL();
+
+	const FixedEffectPrior fp = resolve_fixed_prior(priors, model.coef_names, p);
+	Eigen::MatrixXd Lambda = Eigen::MatrixXd::Zero(p, p);
+	Eigen::VectorXd Lambda_mu = Eigen::VectorXd::Zero(p);
+	fp.add_to(Lambda, &Lambda_mu);
+	const Eigen::VectorXd g = d.cwiseProduct(Lambda * b - Lambda_mu);
+	Lambda = d.asDiagonal() * Lambda * d.asDiagonal();
+
+	Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(L.transpose() * Lambda * L);
+	if (es.info() != Eigen::Success) return;
+	const Eigen::MatrixXd A = L * es.eigenvectors();   // H⁻¹ = A diag(1 / (1 − m)) A'
+	const Eigen::VectorXd r = (1.0 - es.eigenvalues().array()).max(1e-8).inverse();
+	const Eigen::VectorXd shift = A * r.cwiseProduct(A.transpose() * g);
+
+	std::vector<intptr_t> moved;
+	double largest = 0.0;
+	Eigen::VectorXd vif;
+	for (intptr_t j = 0; j < p; j++)
+	{
+		if (model.coef_names[j] == String("Intercept") || priors.coefficient_priors.count(model.coef_names[j])) continue;
+		const double z = std::abs(shift[j]) / std::sqrt((A.row(j).array().square() * r.transpose().array()).sum());
+		if (!(z > MAX_SHIFT)) continue;
+		if (vif.size() == 0) vif = column_vif(model, p);
+		if (!(vif[j] > COLLINEAR_VIF)) continue;
+		moved.push_back(j);
+		largest = std::max(largest, z);
+	}
+	if (moved.size() < 2) return;
+
+	std::string names;
+	const size_t shown = moved.size() > MAX_NAMES ? MAX_NAMES - 1 : moved.size();
+	for (size_t k = 0; k < shown; k++)
+	{
+		if (k) names += (k + 1 == moved.size()) ? " and " : ", ";
+		names += model.coef_names[moved[k]].data();
+	}
+	if (shown < moved.size()) names += " and " + std::to_string(moved.size() - shown) + " others";
+	char amount[32];
+	std::snprintf(amount, sizeof(amount), "%.1f", largest);
+	const std::string msg = "The default priors pull the coefficients of " + names + " away from the data, by up to " + amount
+		+ " standard errors. These predictors are strongly correlated, and their coefficients are larger than the priors "
+		  "expect. If they are powers of the same variable, center this variable before you calculate its powers. "
+		  "Otherwise, set wider priors for the slopes, and compare the estimates with those of the frequentist model.";
+	model.prior_warning = String(msg.data(), (intptr_t) msg.size());
+}
+
+
 Model fit(const DataTable &data, const Formula &formula, const String &family,
           const PriorSpec &priors,
           const FactorCoding &coding,
@@ -4904,6 +5019,7 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 
 	// Post-fit diagnostic: flag suspected prior-scale mismatch for identity-link fits.
 	check_prior_scale_mismatch(model, data, formula, family);
+	check_default_prior_pull(model, scaled_priors);
 
 	offset_warning_first(model);
 

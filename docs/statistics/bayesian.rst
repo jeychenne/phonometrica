@@ -288,6 +288,24 @@ of 10, which is reasonable for standardized data, is much too narrow for formant
 zero, and the estimates reflect the prior rather than the data. A warning is displayed if the estimates suggest that this is
 the case. The solution is generally to restore the default priors with **Reset to defaults**.
 
+.. _prior-correlated-predictors:
+
+Polynomials and correlated predictors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The default priors of the slopes are weak as long as the predictors are not strongly correlated. The powers of a variable that is not
+centered, such as *t*, *t*\ ² and *t*\ ³ with a normalized time between 0 and 1, are almost collinear: their coefficients can be very
+large and compensate each other. The default priors consider such values as implausible and pull them toward zero, which flattens the
+curve. In this case, a warning indicates the coefficients concerned and the size of the shift, in standard errors. There are three
+solutions:
+
+- center the variable *before* you calculate its powers, for example with *t* − 0.5. The model describes the same curves, but the default
+  priors are suitable, and the coefficients are easier to interpret;
+- replace the polynomial with a :ref:`smooth term <stat-generalized-additive-models>`;
+- set wider priors for the slopes, if the predictors are correlated for another reason.
+
+The warning does not concern the priors that you have set yourself.
+
 .. _stat-post-hoc-tests-of-a-bayesian-model:
 
 Post-hoc tests
