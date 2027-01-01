@@ -26,7 +26,7 @@
 # ν. The two engines parameterise the Student-t identically — σ is the
 # *scale* (not the SD) and ν the degrees of freedom; feeding glmmTMB's
 # sigma(m) and family_params(m) into Phonometrica's own density
-# (student_loglik, phon/analysis/family.hpp) reproduces logLik(m) to
+# (student_loglik, phon/statistics/family.hpp) reproduces logLik(m) to
 # ~3e-12. ν is therefore compared directly, with no transformation.
 #
 # Note that ν lives in glmmTMB's *extra family parameters*, reachable
@@ -44,7 +44,7 @@
 # (216.453 vs 216.818).
 #
 # The generator skips ν only past NU_COMPARISON_CUTOFF = 1000, which is
-# the engine's own clamp (NU_MAX, phon/analysis/student_bounds.hpp):
+# the engine's own clamp (NU_MAX, phon/statistics/student_bounds.hpp):
 # above it the two numbers are not measuring the same thing. It is
 # deliberately not the lower "essentially Gaussian" warning threshold
 # of 199, which would have dropped M5's coverage for no good reason.

@@ -7,7 +7,7 @@
 # coefficients are averaged are too few for that tail, and a Bayesian GAM
 # with two or more hyperparameters evaluates their posterior density at
 # eight times as many values for the summaries of the hyperparameters (the
-# second stage of hyper_integrate, phon/analysis/regression.cpp).
+# second stage of hyper_integrate, phon/statistics/regression.cpp).
 #
 # reference_gam_tails.json holds the hyperparameters of three such models
 # from long runs of Stan on the programs that Phonometrica exports

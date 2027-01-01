@@ -17,7 +17,7 @@
  *                                                                                                                     *
  * Purpose: ctest case smoothing_search. The smoothing parameters of GAMs are selected by a Newton search on the       *
  * analytic derivatives of the criterion, with the derivative-free search of earlier versions as its fallback (see     *
- * phon/analysis/regression.cpp, "Derivative-based smoothing-parameter search"). This test checks, on simulated data   *
+ * phon/statistics/regression.cpp, "Derivative-based smoothing-parameter search"). This test checks, on simulated data *
  * with a spline smooth, a random smooth s(x, g, bs=fs) and a tensor product interaction ti(x, z):                     *
  *   1. the analytic gradient (and, for the Gaussian family, the Hessian) of every criterion against central           *
  *      differences of the criterion itself (PHON_DIAG_SMOOTH_DERIVS), at the start and at the end of the search:      *
@@ -41,8 +41,8 @@
 #include <string>
 #include <vector>
 
-#include <phon/analysis/regression.hpp>
-#include <phon/analysis/smooth.hpp>
+#include <phon/statistics/regression.hpp>
+#include <phon/statistics/smooth.hpp>
 
 using namespace phonometrica;
 using namespace phonometrica::stats;

@@ -63,7 +63,7 @@
 #include <phon/gui/help_browser.hpp>
 #include <phon/application/audio_player.hpp>
 #include <phon/application/settings.hpp>
-#include <phon/analysis/voice_quality.hpp>
+#include <phon/speech/voice_quality.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/toolbar_kit.hpp>
 #include <phon/gui/theme/signal_painter.hpp>

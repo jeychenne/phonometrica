@@ -39,9 +39,9 @@
 #include <vector>
 #include <QApplication>
 #include <phon/runtime.hpp>
-#include <phon/analysis/fitting.hpp>
-#include <phon/analysis/predict.hpp>
-#include <phon/analysis/residual_acf.hpp>
+#include <phon/statistics/fitting.hpp>
+#include <phon/statistics/predict.hpp>
+#include <phon/statistics/residual_acf.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/project.hpp>

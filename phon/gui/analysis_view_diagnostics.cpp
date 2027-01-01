@@ -26,8 +26,8 @@
 #include <boost/math/distributions/normal.hpp>
 #include <QSet>
 #include <QSignalBlocker>
-#include <phon/analysis/collinearity.hpp>
-#include <phon/analysis/residual_acf.hpp>
+#include <phon/statistics/collinearity.hpp>
+#include <phon/statistics/residual_acf.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/model_report.hpp>
 #include <phon/gui/report_view.hpp>
@@ -747,7 +747,7 @@ void AnalysisView::plotPosteriorDensities(const stats::Model &m)
 //   • Continuous (Gaussian / Student t / Beta): density overlay
 //   • Bernoulli binomial: bar plot with posterior-predictive intervals
 //   • Poisson / negative binomial: standing rootogram on the √-scale
-// The simulation itself is in phon/analysis/posterior_predictive.cpp.
+// The simulation itself is in phon/statistics/posterior_predictive.cpp.
 // Diagnostic-side caching mirrors the scaled-residuals path, so flipping
 // between the PPC view and the scaled-residual views does not retrigger
 // the (200-replicate) simulation.

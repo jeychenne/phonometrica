@@ -24,7 +24,7 @@
 #define PHONOMETRICA_SPECTRAL_MOMENTS_QUERY_HPP
 
 #include <phon/application/conc/query.hpp>
-#include <phon/analysis/signal_processing.hpp>
+#include <phon/speech/signal_processing.hpp>
 #include <atomic>
 
 namespace phonometrica {

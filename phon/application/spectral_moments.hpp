@@ -32,7 +32,7 @@
 #include <vector>
 #include <phon/array.hpp>
 #include <phon/application/sound.hpp>
-#include <phon/analysis/signal_processing.hpp>
+#include <phon/speech/signal_processing.hpp>
 
 namespace phonometrica {
 

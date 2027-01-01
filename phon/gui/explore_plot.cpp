@@ -32,7 +32,7 @@
 #include <boost/math/distributions/chi_squared.hpp>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
-#include <phon/analysis/speech_utils.hpp>
+#include <phon/speech/speech_utils.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/gui/explore_plot.hpp>
 

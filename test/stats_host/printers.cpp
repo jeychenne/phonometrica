@@ -27,10 +27,10 @@
 #include <string>
 #include <vector>
 
-#include <phon/analysis/model_comparison.hpp>
-#include <phon/analysis/posthoc_text.hpp>
-#include <phon/analysis/predict.hpp>
-#include <phon/analysis/text_table.hpp>
+#include <phon/statistics/model_comparison.hpp>
+#include <phon/statistics/posthoc_text.hpp>
+#include <phon/statistics/predict.hpp>
+#include <phon/statistics/text_table.hpp>
 #include <phon/error.hpp>
 #include <phon/engine/vm/isolate.hpp>
 

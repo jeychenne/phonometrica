@@ -32,7 +32,7 @@
 #include <QTableView>
 #include <QToolBar>
 #include <QToolButton>
-#include <phon/analysis/formula_engine.hpp>
+#include <phon/statistics/formula_engine.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/gui/command_registry.hpp>
 #include <phon/gui/data_table_display.hpp>

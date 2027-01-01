@@ -31,7 +31,7 @@
 #include <vector>
 #include <phon/application/annotation.hpp>
 #include <phon/application/sound.hpp>
-#include <phon/analysis/fir_filter.hpp>
+#include <phon/speech/fir_filter.hpp>
 
 namespace phonometrica {
 

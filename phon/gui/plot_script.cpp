@@ -25,7 +25,7 @@
 #include <QSet>
 #include <phon/application/analysis.hpp>
 #include <phon/application/bindings.hpp>
-#include <phon/analysis/formula.hpp>
+#include <phon/statistics/formula.hpp>
 #include <phon/engine/types/table.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/plot_script.hpp>

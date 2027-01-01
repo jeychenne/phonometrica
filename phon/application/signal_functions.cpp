@@ -30,7 +30,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/signal_functions.hpp>
 #include <phon/application/sound.hpp>
-#include <phon/analysis/signal_processing.hpp>
+#include <phon/speech/signal_processing.hpp>
 #include <phon/engine/types/table.hpp>
 #include <phon/third_party/pocketfft-cpp/pocketfft_hdronly.h>
 #include <phon/utils/file_system.hpp>

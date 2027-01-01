@@ -26,7 +26,7 @@
 #include <QCoreApplication>
 #include <QString>
 #include <QStringList>
-#include <phon/analysis/model.hpp>
+#include <phon/statistics/model.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/gui/plot_widget.hpp>
 

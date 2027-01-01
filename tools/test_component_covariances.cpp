@@ -16,7 +16,7 @@
  * Created: 17/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: ctest component_covariances (fix batch 23b). The covariances that the components of the posterior of a     *
- * Bayesian GAM keep (phon/analysis/component_covariances.hpp), on random matrices: every covariance but those         *
+ * Bayesian GAM keep (phon/statistics/component_covariances.hpp), on random matrices: every covariance but those       *
  * between two levels of the same factor, whatever the order of the coefficients; a covariance that is left out is     *
  * NaN, and a linear function that needs one is refused; the size.                                                     *
  *                                                                                                                     *
@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 #include <Eigen/Dense>
-#include <phon/analysis/component_covariances.hpp>
+#include <phon/statistics/component_covariances.hpp>
 
 using phonometrica::stats::ComponentCovariances;
 

@@ -57,10 +57,10 @@
 #include <phon/gui/level_order_dialog.hpp>
 #include <phon/gui/model_plot.hpp>
 #include <phon/application/analysis.hpp>
-#include <phon/analysis/formula.hpp>
-#include <phon/analysis/scaled_residuals.hpp>
-#include <phon/analysis/posterior_predictive.hpp>
-#include <phon/analysis/emmeans.hpp>
+#include <phon/statistics/formula.hpp>
+#include <phon/statistics/scaled_residuals.hpp>
+#include <phon/statistics/posterior_predictive.hpp>
+#include <phon/statistics/emmeans.hpp>
 
 class QStackedWidget;
 class QScrollArea;

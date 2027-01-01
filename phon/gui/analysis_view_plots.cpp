@@ -36,7 +36,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
-#include <phon/analysis/predict.hpp>
+#include <phon/statistics/predict.hpp>
 #include <phon/application/conc/concordance.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/plot_colors_dialog.hpp>

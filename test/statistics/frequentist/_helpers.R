@@ -31,12 +31,12 @@ suppressPackageStartupMessages({
 # --------------------------------------------------------------------
 # Student-t: nu at or above this is not compared against Phonometrica,
 # because the engine clamps nu to NU_MAX = 1000
-# (phon/analysis/student_bounds.hpp), so above it the two numbers are
+# (phon/statistics/student_bounds.hpp), so above it the two numbers are
 # not measuring the same thing and a comparison is meaningless by
 # construction.
 #
 # This is deliberately NOT the engine's lower "essentially Gaussian"
-# warning threshold of 199 (`nu_pinned`, phon/analysis/fitting.cpp).
+# warning threshold of 199 (`nu_pinned`, phon/statistics/fitting.cpp).
 # Measured on monophtongues.csv M5, where nu ~ 216 and the likelihood
 # is already quite flat in nu, the two engines still agree to 0.17%
 # (216.453 vs 216.818) -- comfortably inside the suite's tolerances.

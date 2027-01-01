@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 12/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: ctest sampling_streams (audit A8-F10). The random streams and samplers of phon/analysis/sampling.hpp:      *
+ * Purpose: ctest sampling_streams (audit A8-F10). The random streams and samplers of phon/statistics/sampling.hpp:    *
  *   - std::mt19937_64 against the value the C++ standard prescribes;                                                  *
  *   - the first draws of every sampler from a fixed stream, so that a change of algorithm, of the order of the        *
  *     draws or of platform behaviour is seen: integer and uniform draws exactly, continuous draws to 1e-12 (they      *
@@ -31,7 +31,7 @@
 #include <functional>
 #include <string>
 #include <vector>
-#include <phon/analysis/sampling.hpp>
+#include <phon/statistics/sampling.hpp>
 
 using namespace phonometrica::stats;
 

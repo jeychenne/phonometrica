@@ -26,8 +26,8 @@
 #include <numeric>
 #include <QScopeGuard>
 #include <QStandardItemModel>
-#include <phon/analysis/fitting.hpp>
-#include <phon/analysis/predict.hpp>
+#include <phon/statistics/fitting.hpp>
+#include <phon/statistics/predict.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/back_transform.hpp>

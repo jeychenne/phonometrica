@@ -26,10 +26,10 @@
 #include <QLocale>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
-#include <phon/analysis/emmeans.hpp>
-#include <phon/analysis/formula.hpp>
-#include <phon/analysis/prior.hpp>
-#include <phon/analysis/predict.hpp>
+#include <phon/statistics/emmeans.hpp>
+#include <phon/statistics/formula.hpp>
+#include <phon/statistics/prior.hpp>
+#include <phon/statistics/predict.hpp>
 #include <phon/gui/model_report.hpp>
 
 namespace phonometrica {

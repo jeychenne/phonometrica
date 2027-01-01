@@ -40,7 +40,7 @@
 #include <QListWidget>
 #include <QTemporaryDir>
 #include <phon/runtime.hpp>
-#include <phon/analysis/scaled_residuals.hpp>
+#include <phon/statistics/scaled_residuals.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>

@@ -27,7 +27,7 @@
 
 #include <functional>
 #include <phon/runtime.hpp>
-#include <phon/analysis/model.hpp>
+#include <phon/statistics/model.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/gui/explore_plot.hpp>

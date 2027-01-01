@@ -7,7 +7,7 @@
 #   on a central composite design (CCD). Up to d = 6 the design is a
 #   full factorial (2^d corners); beyond that it switches to a
 #   fractional factorial (see build_ccd_points in
-#   phon/analysis/mixed_model.cpp). None of the per-family suites
+#   phon/statistics/mixed_model.cpp). None of the per-family suites
 #   reaches d = 7, so that branch was untested — and was wrong until
 #   December 2026: the corners were simply dropped while the weights
 #   still assumed them, which made every hyperparameter posterior SD

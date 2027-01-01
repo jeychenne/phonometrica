@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 17/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: PSIS-LOO and the pointwise p_WAIC (phon/analysis/psis.hpp, waic.hpp) against the R package loo on the same *
+ * Purpose: PSIS-LOO and the pointwise p_WAIC (statistics/psis.hpp, waic.hpp) against the R package loo on the same    *
  * matrices of log-likelihoods (audit A6-F2: the generalized Pareto distribution was fitted to the logarithms of the   *
  * importance ratios, so that k was near 0 whatever the data). Run as test_psis <test/data/psis>, the folder of        *
  * reference.tsv and engine_draws.tsv, written by test/statistics/bayesian/gen_reference_psis.R, which describes the   *
@@ -32,8 +32,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#include <phon/analysis/psis.hpp>
-#include <phon/analysis/waic.hpp>
+#include <phon/statistics/psis.hpp>
+#include <phon/statistics/waic.hpp>
 
 using namespace phonometrica;
 using namespace phonometrica::stats;

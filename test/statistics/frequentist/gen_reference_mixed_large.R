@@ -10,7 +10,7 @@
 # evaluation: a random intercept for 5,000 words took 7 minutes, 10,000
 # did not finish in 25. The cross-products are now accumulated once per
 # fit and the random-effects block is factorised sparsely (see
-# GaussianSystem in phon/analysis/mixed_model.cpp).
+# GaussianSystem in phon/statistics/mixed_model.cpp).
 #
 # Cases (data in test/data/mixed_large/); the method is stated for every
 # fit, ML and REML:

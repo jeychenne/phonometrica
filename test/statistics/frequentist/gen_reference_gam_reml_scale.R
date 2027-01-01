@@ -13,7 +13,7 @@
 # rounding error times 1e12: -31 and +5.5 where it should be ~1e-5, on
 # an RSS of 9.4e5 and 4.4e5, so the residual SE was off by 1.6e-5 (d07)
 # and 6e-6 (d22) relative. It is now a sum of squares of the penalty
-# square roots (PenaltySet::quad in phon/analysis/regression.cpp).
+# square roots (PenaltySet::quad in phon/statistics/regression.cpp).
 #
 # Reference: these data have a linear mean (y = 1500 + 100 x + t
 # errors), so REML takes lambda to its cap, where s(x) is the straight

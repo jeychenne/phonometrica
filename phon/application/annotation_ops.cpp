@@ -31,7 +31,7 @@
 #include <phon/application/constants.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/resampler.hpp>
-#include <phon/analysis/formula_engine.hpp>
+#include <phon/statistics/formula_engine.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/error.hpp>
 #include <phon/regex.hpp>

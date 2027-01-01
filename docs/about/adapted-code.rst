@@ -34,7 +34,7 @@ https://www.praat.org):
 
 The LPC analysis on which the formants are based is a C++ translation of ``__lpc`` in **librosa** (``librosa/core/audio.py``; ISC
 License), which implements Burg's method as described by Marple (1980, *IEEE Transactions on Acoustics, Speech, and Signal
-Processing* 28(4), 441–454). Its notice is in ``phon/analysis/ISC-librosa.txt`` and in :doc:`notices`.
+Processing* 28(4), 441–454). Its notice is in ``phon/speech/ISC-librosa.txt`` and in :doc:`notices`.
 
 The automatic measurement of formants is a C++ reimplementation of the selection procedure of **Fast Track** (Barreda 2021,
 *Linguistics Vanguard* 7(1), https://doi.org/10.1515/lingvan-2020-0051).
@@ -153,7 +153,7 @@ residuals uses the definition and defaults of R's ``acf()`` for a single series.
 
 The Poisson sampler of the scaled residuals (the PTRS algorithm of Hörmann 1993, for means of 10 or more) and the log-gamma function of the
 samplers are adapted from ``random_poisson_ptrs`` and ``random_loggam`` in **NumPy** (3-Clause BSD License). Its notices are in
-``phon/analysis/BSD-NumPy.txt`` and in :doc:`notices`.
+``phon/statistics/BSD-NumPy.txt`` and in :doc:`notices`.
 
 .. _adapted-plots:
 

@@ -33,12 +33,12 @@
 #include <phon/engine/vm/interpreter.hpp> // stringify()
 #include <phon/index_conversion.hpp>
 #include <phon/application/project.hpp>
-#include <phon/analysis/model_comparison.hpp>
-#include <phon/analysis/mixed_model.hpp>
+#include <phon/statistics/model_comparison.hpp>
+#include <phon/statistics/mixed_model.hpp>
 #include <phon/application/column_formula.hpp>
 #include <phon/application/praat.hpp>
 #include <boost/math/distributions/students_t.hpp>
-#include <phon/analysis/column_metrics.hpp>
+#include <phon/statistics/column_metrics.hpp>
 #include <phon/application/conc/column_import.hpp>
 #include <phon/application/vowel_normalizer.hpp>
 #include <phon/application/semitone_columns.hpp>
@@ -47,15 +47,15 @@
 #include <phon/application/conc/concordance.hpp>
 #include <phon/utils/file_system.hpp>
 #include <cstdio>
-#include <phon/analysis/fitting.hpp>
-#include <phon/analysis/export_r.hpp>
-#include <phon/analysis/emmeans.hpp>
-#include <phon/analysis/collinearity.hpp>
-#include <phon/analysis/posthoc_text.hpp>
-#include <phon/analysis/predict.hpp>
-#include <phon/analysis/text_table.hpp>
-#include <phon/analysis/scaled_residuals.hpp>
-#include <phon/analysis/statistics.hpp>
+#include <phon/statistics/fitting.hpp>
+#include <phon/statistics/export_r.hpp>
+#include <phon/statistics/emmeans.hpp>
+#include <phon/statistics/collinearity.hpp>
+#include <phon/statistics/posthoc_text.hpp>
+#include <phon/statistics/predict.hpp>
+#include <phon/statistics/text_table.hpp>
+#include <phon/statistics/scaled_residuals.hpp>
+#include <phon/statistics/statistics.hpp>
 
 namespace phonometrica {
 

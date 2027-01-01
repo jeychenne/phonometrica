@@ -53,8 +53,8 @@
 #include <phon/application/forced_aligner.hpp>
 #include <phon/application/phonetizer.hpp>
 #include <phon/application/tagger.hpp>
-#include <phon/analysis/model.hpp>
-#include <phon/analysis/formula.hpp>
+#include <phon/statistics/model.hpp>
+#include <phon/statistics/formula.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/application/func_document.hpp>

@@ -48,7 +48,7 @@
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/application/project.hpp>
-#include <phon/analysis/column_metrics.hpp>
+#include <phon/statistics/column_metrics.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/application/column_formula.hpp>
 #include <phon/gui/vowel_normalization_dialog.hpp>

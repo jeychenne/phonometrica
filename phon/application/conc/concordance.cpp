@@ -29,7 +29,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/protocol_apply.hpp>
-#include <phon/analysis/speech_utils.hpp>
+#include <phon/speech/speech_utils.hpp>
 #include <phon/utils/xlsx.hpp>
 #include <phon/utils/xml.hpp>
 

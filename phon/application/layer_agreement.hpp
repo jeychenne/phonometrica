@@ -30,7 +30,7 @@
 #include <utility>
 #include <vector>
 #include <phon/string.hpp>
-#include <phon/analysis/statistics.hpp>
+#include <phon/statistics/statistics.hpp>
 #include <phon/application/annotation.hpp>
 
 namespace phonometrica {

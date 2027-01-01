@@ -8,7 +8,7 @@
 #   brms 2.20+ with Stan via rstan/cmdstanr. Each per-family
 #   gen_reference_<family>.R script fits 5 models with explicit priors
 #   that match Phonometrica's data-dependent default priors (see
-#   resolve_default_priors in phon/analysis/fitting.cpp), then
+#   resolve_default_priors in phon/statistics/fitting.cpp), then
 #   serialises posterior summaries to a JSON reference.
 #
 # Why explicit-prior matching:

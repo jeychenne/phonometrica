@@ -8,7 +8,7 @@
  *                                                                                                                    *
  * Created: 11/12/2026                                                                                                *
  *                                                                                                                    *
- * Purpose: check the pointwise functions of phon/analysis/family.hpp against high-precision references (audit       *
+ * Purpose: check the pointwise functions of phon/statistics/family.hpp against high-precision references (audit     *
  * findings A1-F3, A1-F7, A1-F8): the NB2 log-density for every θ, the Bernoulli log-likelihood and its derivatives   *
  * computed from η, and the closed-form third derivative of the beta log-likelihood. The references are written by    *
  * test/statistics/frequentist/gen_reference_family_numerics.R (Rmpfr, 300 and 400 bits) to test/data/family_numerics. *
@@ -23,8 +23,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#include <phon/analysis/family.hpp>
-#include <phon/analysis/hyper_rule.hpp>
+#include <phon/statistics/family.hpp>
+#include <phon/statistics/hyper_rule.hpp>
 
 using namespace phonometrica;
 using namespace phonometrica::stats;

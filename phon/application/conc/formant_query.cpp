@@ -29,10 +29,10 @@
 #include <phon/application/project.hpp>
 #include <phon/application/property.hpp>
 #include <phon/application/sound.hpp>
-#include <phon/analysis/speech_utils.hpp>
-#include <phon/analysis/weenink.hpp>
-#include <phon/analysis/formant_selection.hpp>
-#include <phon/analysis/fast_track.hpp>
+#include <phon/speech/speech_utils.hpp>
+#include <phon/speech/weenink.hpp>
+#include <phon/speech/formant_selection.hpp>
+#include <phon/speech/fast_track.hpp>
 #include <phon/utils/file_system.hpp>
 
 namespace phonometrica {

@@ -35,7 +35,7 @@
 #include <phon/gui/signal_figure.hpp>
 #include <phon/gui/theme/figure_palette.hpp>
 #include <phon/application/settings.hpp>
-#include <phon/analysis/voice_quality.hpp>
+#include <phon/speech/voice_quality.hpp>
 
 namespace phonometrica {
 

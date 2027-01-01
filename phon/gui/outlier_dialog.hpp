@@ -28,7 +28,7 @@
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
-#include <phon/analysis/column_metrics.hpp>
+#include <phon/statistics/column_metrics.hpp>
 #include <phon/gui/checkable_combo_box.hpp>
 
 class QPushButton;

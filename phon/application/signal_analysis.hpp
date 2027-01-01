@@ -25,7 +25,7 @@
 
 #include <vector>
 #include <phon/application/sound.hpp>
-#include <phon/analysis/signal_processing.hpp>
+#include <phon/speech/signal_processing.hpp>
 #include <phon/utils/matrix.hpp>
 
 namespace phonometrica {

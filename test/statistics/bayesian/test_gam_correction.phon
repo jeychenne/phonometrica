@@ -2,7 +2,7 @@
 # test_gam_correction.phon — the correction of Bayesian GAMs by weighted draws
 # =====================================================================
 # The posterior of the coefficients of a non-Gaussian GAM is corrected by
-# importance sampling (hyper_integrate in phon/analysis/regression.cpp).
+# importance sampling (hyper_integrate in phon/statistics/regression.cpp).
 # Checked here, against reference_gam_correction.json (Stan, glm, glmmTMB):
 #
 #   * Poisson models whose offset is at odds with the counts. The

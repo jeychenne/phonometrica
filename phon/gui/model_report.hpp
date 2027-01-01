@@ -28,10 +28,10 @@
 #include <vector>
 #include <QStringList>
 #include <phon/gui/report_view.hpp>
-#include <phon/analysis/model.hpp>
-#include <phon/analysis/model_comparison.hpp>
-#include <phon/analysis/emmeans.hpp>
-#include <phon/analysis/collinearity.hpp>
+#include <phon/statistics/model.hpp>
+#include <phon/statistics/model_comparison.hpp>
+#include <phon/statistics/emmeans.hpp>
+#include <phon/statistics/collinearity.hpp>
 
 namespace phonometrica {
 

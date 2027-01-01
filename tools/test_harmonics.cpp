@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 07/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: headless test of the spectral level and H1-H2 measurements (phon/analysis/harmonics.cpp and the Sound      *
+ * Purpose: headless test of the spectral level and H1-H2 measurements (phon/speech/harmonics.cpp and the Sound        *
  * methods built on it), on synthetic signals whose harmonic amplitudes are known:                                     *
  *                                                                                                                     *
  *   * the kernel: the formant boost of Iseli & Alwan against the analogue resonator, H1 and H2 of a sum of sines      *
@@ -43,7 +43,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/sound.hpp>
-#include <phon/analysis/harmonics.hpp>
+#include <phon/speech/harmonics.hpp>
 #include <phon/application/spectral_moments.hpp>
 
 using namespace phonometrica;

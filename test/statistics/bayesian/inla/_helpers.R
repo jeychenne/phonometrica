@@ -7,7 +7,7 @@
 # Reference engine:
 #   R-INLA with PC priors. Each per-chapter gen_reference_*.R script
 #   fits its models with priors that match Phonometrica's default
-#   priors (see resolve_default_priors in phon/analysis/fitting.cpp),
+#   priors (see resolve_default_priors in phon/statistics/fitting.cpp),
 #   then serialises posterior summaries to a JSON reference.
 #
 # Why INLA as a second reference engine:

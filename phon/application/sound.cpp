@@ -45,9 +45,9 @@
 #include <phon/application/resampler.hpp>
 #include <phon/application/annotation_ops.hpp>
 #include <phon/application/signal_functions.hpp>
-#include <phon/analysis/speech_utils.hpp>
-#include <phon/analysis/fast_track.hpp>
-#include <phon/analysis/statistics.hpp>
+#include <phon/speech/speech_utils.hpp>
+#include <phon/speech/fast_track.hpp>
+#include <phon/statistics/statistics.hpp>
 #include <phon/third_party/swipe/swipe.h>
 #include <phon/utils/matrix.hpp>
 

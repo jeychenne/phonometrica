@@ -30,8 +30,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QStackedWidget>
-#include <phon/analysis/model_comparison.hpp>
-#include <phon/analysis/text_table.hpp>
+#include <phon/statistics/model_comparison.hpp>
+#include <phon/statistics/text_table.hpp>
 #include <phon/gui/add_model_values_dialog.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/model_report.hpp>

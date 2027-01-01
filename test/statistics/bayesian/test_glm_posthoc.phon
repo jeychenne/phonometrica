@@ -4,9 +4,9 @@
 # =====================================================================
 # Models without smooths or random effects. The coefficient table takes its
 # intervals from up to 64,000 weighted draws (bayesian_adjust in
-# phon/analysis/bayesian.cpp), of which the model keeps 8,000 at most: the post
+# phon/statistics/bayesian.cpp), of which the model keeps 8,000 at most: the post
 # hoc functions and predict() take theirs from this sample, by the same
-# calculation (posterior_distribution in phon/analysis/emmeans.cpp). They
+# calculation (posterior_distribution in phon/statistics/emmeans.cpp). They
 # used to rest on the normal distribution with the mean and the SD of the
 # table, which is not skewed (2026-12-23).
 #

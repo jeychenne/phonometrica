@@ -32,7 +32,7 @@
 #include <phon/application/signal_analysis.hpp>
 #include <phon/gui/time_model.hpp>
 #include <phon/gui/pitch_contour.hpp>
-#include <phon/analysis/signal_processing.hpp>
+#include <phon/speech/signal_processing.hpp>
 #include <phon/utils/matrix.hpp>
 
 namespace phonometrica {

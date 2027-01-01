@@ -84,7 +84,7 @@ librosa
 -------
 
 The LPC analysis on which the formants are based is translated from librosa (also in
-``phon/analysis/ISC-librosa.txt``):
+``phon/speech/ISC-librosa.txt``):
 
 .. code-block:: none
 
@@ -107,7 +107,7 @@ NumPy
 -----
 
 The Poisson sampler and the log-gamma function of the scaled residuals are adapted from NumPy (also in
-``phon/analysis/BSD-NumPy.txt``):
+``phon/statistics/BSD-NumPy.txt``):
 
 .. code-block:: none
 

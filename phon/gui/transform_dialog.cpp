@@ -29,7 +29,7 @@
 #include <QMessageBox>
 #include <phon/gui/transform_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
-#include <phon/analysis/formula_engine.hpp>
+#include <phon/statistics/formula_engine.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/gui/theme/theme.hpp>
 

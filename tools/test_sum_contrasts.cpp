@@ -38,8 +38,8 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <phon/runtime.hpp>
-#include <phon/analysis/emmeans.hpp>
-#include <phon/analysis/predict.hpp>
+#include <phon/statistics/emmeans.hpp>
+#include <phon/statistics/predict.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>

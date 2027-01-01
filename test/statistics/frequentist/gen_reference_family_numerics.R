@@ -1,6 +1,6 @@
 # =====================================================================
 # gen_reference_family_numerics.R — high-precision references for the
-# pointwise functions of phon/analysis/family.hpp checked by the ctest
+# pointwise functions of phon/statistics/family.hpp checked by the ctest
 # case family_numerics (tools/test_family_numerics.cpp).
 # =====================================================================
 # Run:    Rscript --vanilla gen_reference_family_numerics.R

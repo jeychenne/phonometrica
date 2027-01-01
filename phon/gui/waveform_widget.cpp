@@ -27,7 +27,7 @@
 #include <algorithm>
 #include <phon/gui/waveform_widget.hpp>
 #include <phon/gui/selection_edges.hpp>
-#include <phon/analysis/voice_quality.hpp>
+#include <phon/speech/voice_quality.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 

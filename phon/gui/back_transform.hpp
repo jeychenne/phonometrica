@@ -25,8 +25,8 @@
 #include <memory>
 #include <QRegularExpression>
 #include <QString>
-#include <phon/analysis/formula_engine.hpp>
-#include <phon/analysis/model.hpp>
+#include <phon/statistics/formula_engine.hpp>
+#include <phon/statistics/model.hpp>
 
 namespace phonometrica {
 

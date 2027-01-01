@@ -7,7 +7,7 @@
 #          ../frequentist/gen_reference_student_nu_bound.R)
 #
 # Regression test for the posterior of nu in Bayesian Student-t GAMs
-# (penalized_glm in phon/analysis/regression.cpp). Two faults made it a
+# (penalized_glm in phon/statistics/regression.cpp). Two faults made it a
 # near point mass on these data, whose true mean is linear in x:
 #   1. The penalty beta' S_lambda beta was computed as a quadratic form.
 #      With the smooth in its penalty null space (lambda near 1e12) that

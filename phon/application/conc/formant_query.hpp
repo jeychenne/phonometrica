@@ -44,7 +44,7 @@ public:
 	// Automatic (data-driven) LPC parameter selection strategy, used when automatic() is true.
 	//   Weenink   : legacy smoothness-only W criterion (kept so that existing queries still run and reproduce)
 	//   Intrinsic : Phase-1 intrinsic ladder (roughness + instability + coverage + density + bandwidth + ordering)
-	//   FastTrack : Barreda's Fast Track (see phon/analysis/fast_track.hpp): the ceiling whose formant tracks are
+	//   FastTrack : Barreda's Fast Track (see phon/speech/fast_track.hpp): the ceiling whose formant tracks are
 	//               best fitted by a smooth cosine model wins; formants are read from the smooth tracks by default.
 	enum class AutoMethod
 	{

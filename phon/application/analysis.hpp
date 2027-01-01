@@ -26,9 +26,9 @@
 #include <vector>
 #include <map>
 #include <phon/application/data_table.hpp>
-#include <phon/analysis/model.hpp>
-#include <phon/analysis/formula.hpp>
-#include <phon/analysis/fitting.hpp>
+#include <phon/statistics/model.hpp>
+#include <phon/statistics/formula.hpp>
+#include <phon/statistics/fitting.hpp>
 
 namespace phonometrica {
 

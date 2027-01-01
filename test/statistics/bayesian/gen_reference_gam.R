@@ -2,7 +2,7 @@
 # statistics/bayesian/gen_reference_gam.R
 # =====================================================================
 # References for Phonometrica's Bayesian GAMs (integration over the
-# smoothing parameters; see "Bayesian GAMs" in phon/analysis/regression.cpp).
+# smoothing parameters; see "Bayesian GAMs" in phon/statistics/regression.cpp).
 #
 # Reference engine: Stan (NUTS) on the model exactly as Phonometrica
 # defines it, written out by hand rather than through brms. brms cannot

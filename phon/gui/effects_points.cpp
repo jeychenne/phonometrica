@@ -21,7 +21,7 @@
 #include <map>
 #include <numeric>
 #include <tuple>
-#include <phon/analysis/predict.hpp>
+#include <phon/statistics/predict.hpp>
 #include <phon/gui/eda_logistic.hpp>
 #include <phon/gui/effects_points.hpp>
 

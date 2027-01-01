@@ -17,8 +17,8 @@
  *                                                                                                                     *
  * Purpose: headless stand-in for the application's DataTable. This header SHADOWS                                     *
  * phon/application/data_table.hpp in the phon_stats build (the shim include directory precedes the repository root),  *
- * so that the analysis layer compiles without dragging in the Document/VFS hierarchy.                                 *
- * It provides exactly the surface phon/analysis consumes — get_cell / row_count / column_count / get_header, all      *
+ * so that the statistics layer compiles without dragging in the Document/VFS hierarchy.                               *
+ * It provides exactly the surface phon/statistics consumes — get_cell / row_count / column_count / get_header, all    *
  * 0-based, cells as strings — backed by a separator-delimited text file (tab by default, like the real Dataset).      *
  * Column-type suffixes (.num/.bool/.text) are stripped from headers for name parity; cells keep their raw file text   *
  * (the real Dataset re-stringifies parsed numerics, which only differs for cosmetic forms like "2.0" vs "2";          *

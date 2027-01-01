@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 17/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: test of the comparison of models (phon/analysis/model_comparison.cpp) in the cases a script cannot make, in*
+ * Purpose: test of the comparison of models (statistics/model_comparison.cpp) in the cases a script cannot make, in   *
  * the Comparison tab, and after a save and reload of an analysis. Runs offscreen on the files of                      *
  * test/data/model_comparison (gen_reference_model_comparison.R), given as the first argument.                         *
  *                                                                                                                     *
@@ -49,7 +49,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <phon/runtime.hpp>
-#include <phon/analysis/model_comparison.hpp>
+#include <phon/statistics/model_comparison.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>

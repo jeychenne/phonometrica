@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 09/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: headless test of sound processing (phon/analysis/fir_filter.cpp and process_sound in                       *
+ * Purpose: headless test of sound processing (phon/speech/fir_filter.cpp and process_sound in                         *
  * phon/application/annotation_ops.cpp):                                                                               *
  *                                                                                                                     *
  *   * the filter design: gain in the passband, at the cutoff (-6 dB) and in the stopband, for the four types and for  *
@@ -49,7 +49,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/sound.hpp>
-#include <phon/analysis/fir_filter.hpp>
+#include <phon/speech/fir_filter.hpp>
 
 using namespace phonometrica;
 using namespace phonometrica::speech;

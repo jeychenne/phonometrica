@@ -26,7 +26,7 @@
 #include <QMenu>
 #include <QRegularExpression>
 #include <QSet>
-#include <phon/analysis/formula.hpp>
+#include <phon/statistics/formula.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/analysis_view_internal.hpp>
 

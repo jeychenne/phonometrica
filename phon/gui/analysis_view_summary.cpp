@@ -27,10 +27,10 @@
 #include <boost/math/special_functions/trigamma.hpp>
 #include <QApplication>
 #include <QClipboard>
-#include <phon/analysis/model_comparison.hpp>
-#include <phon/analysis/posthoc_text.hpp>
-#include <phon/analysis/predict.hpp>
-#include <phon/analysis/text_table.hpp>
+#include <phon/statistics/model_comparison.hpp>
+#include <phon/statistics/posthoc_text.hpp>
+#include <phon/statistics/predict.hpp>
+#include <phon/statistics/text_table.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/analysis_view_internal.hpp>
 #include <phon/gui/file_dialog.hpp>

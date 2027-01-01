@@ -4,7 +4,7 @@
 # A Bayesian GAM gives each smooth's standard deviation a prior and
 # integrates over it, with the residual standard deviation and the
 # family's extra parameters (see "Bayesian GAMs" in
-# phon/analysis/regression.cpp). reference_gam.json holds the posterior
+# phon/statistics/regression.cpp). reference_gam.json holds the posterior
 # of the very same model, sampled by Stan (gen_reference_gam.R): same
 # design matrix and penalties (mgcv's, which are Phonometrica's), same
 # priors, same parameterisation of the smooth standard deviations. So,

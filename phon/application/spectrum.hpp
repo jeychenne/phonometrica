@@ -37,7 +37,7 @@
 
 #include <vector>
 #include <phon/application/sound.hpp>
-#include <phon/analysis/signal_processing.hpp>
+#include <phon/speech/signal_processing.hpp>
 
 #define PHON_EXT_SPECTRUM  ".phon-spectrum"
 

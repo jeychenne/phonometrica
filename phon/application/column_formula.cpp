@@ -20,7 +20,7 @@
  **********************************************************************************************************************/
 
 #include <cmath>
-#include <phon/analysis/formula_engine.hpp>
+#include <phon/statistics/formula_engine.hpp>
 #include <phon/application/column_formula.hpp>
 #include <phon/application/conc/concordance.hpp>
 #include <phon/application/dataset.hpp>

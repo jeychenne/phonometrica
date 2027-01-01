@@ -37,18 +37,18 @@
 
 #include <phon/application/data_table.hpp> // the shim's headless table
 
-#include <phon/analysis/export_r.hpp>
-#include <phon/analysis/fitting.hpp>
-#include <phon/analysis/model.hpp>
-#include <phon/analysis/predict.hpp>
-#include <phon/analysis/emmeans.hpp>
-#include <phon/analysis/collinearity.hpp>
-#include <phon/analysis/posthoc_text.hpp>
-#include <phon/analysis/mixed_model.hpp>
-#include <phon/analysis/model_comparison.hpp>
-#include <phon/analysis/prior.hpp>
-#include <phon/analysis/posterior_predictive.hpp>
-#include <phon/analysis/scaled_residuals.hpp>
+#include <phon/statistics/export_r.hpp>
+#include <phon/statistics/fitting.hpp>
+#include <phon/statistics/model.hpp>
+#include <phon/statistics/predict.hpp>
+#include <phon/statistics/emmeans.hpp>
+#include <phon/statistics/collinearity.hpp>
+#include <phon/statistics/posthoc_text.hpp>
+#include <phon/statistics/mixed_model.hpp>
+#include <phon/statistics/model_comparison.hpp>
+#include <phon/statistics/prior.hpp>
+#include <phon/statistics/posterior_predictive.hpp>
+#include <phon/statistics/scaled_residuals.hpp>
 
 #include "printers.hpp"
 
@@ -1524,7 +1524,7 @@ void register_compare_table(Runtime &rt)
 }
 
 // scaled_residuals(model) -> Table, scaled_residuals(model, options) -> Table: the simulation-based scaled residuals
-// and their tests (phon/analysis/scaled_residuals.hpp), as the Diagnostics tab and dharma() compute them, for the
+// and their tests (phon/statistics/scaled_residuals.hpp), as the Diagnostics tab and dharma() compute them, for the
 // validation suites. Options: "nsim" (number of simulated data sets, 2 to 5000, default 1000), "seed" (0 to
 // 4294967295, default 42), "random_effects" ("conditional", the default: kept at their estimates, or
 // "unconditional": redrawn for every simulated data set), "simulations" (true: also return the simulated responses as an n x nsim array), "threads"
@@ -1684,7 +1684,7 @@ void register_scaled_residuals(Runtime &rt)
 }
 
 // posterior_predictive(model) -> Table, posterior_predictive(model, options) -> Table: the posterior predictive check of
-// a Bayesian model (phon/analysis/posterior_predictive.hpp) as the Diagnostics tab shows it, for the validation suites.
+// a Bayesian model (phon/statistics/posterior_predictive.hpp) as the Diagnostics tab shows it, for the validation suites.
 // Options: "replicates" (1 to 10000, default 200), "seed" (default 42), "simulations" (true: also return the replicated
 // responses and their statistics). Keys of the result:
 //   kind: "density", "bars" or "rootogram"; replicates, seed; x_label;

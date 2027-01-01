@@ -24,7 +24,7 @@
 #include <phon/application/semitone_columns.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/concordance.hpp>
-#include <phon/analysis/speech_utils.hpp>
+#include <phon/speech/speech_utils.hpp>
 #include <phon/error.hpp>
 
 namespace phonometrica {

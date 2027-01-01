@@ -37,9 +37,9 @@
 #include <phon/array.hpp>
 #include <phon/utils/slice.hpp>
 #include <phon/utils/signal.hpp>
-#include <phon/analysis/signal_processing.hpp>
-#include <phon/analysis/voice_quality.hpp>
-#include <phon/analysis/harmonics.hpp>
+#include <phon/speech/signal_processing.hpp>
+#include <phon/speech/voice_quality.hpp>
+#include <phon/speech/harmonics.hpp>
 
 
 namespace phonometrica {

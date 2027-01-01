@@ -33,10 +33,10 @@
 #include <phon/application/project.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/concordance.hpp>
-#include <phon/analysis/emmeans.hpp>
-#include <phon/analysis/fitting.hpp>
-#include <phon/analysis/formula.hpp>
-#include <phon/analysis/predict.hpp>
+#include <phon/statistics/emmeans.hpp>
+#include <phon/statistics/fitting.hpp>
+#include <phon/statistics/formula.hpp>
+#include <phon/statistics/predict.hpp>
 #include <phon/utils/xml.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/helpers.hpp>

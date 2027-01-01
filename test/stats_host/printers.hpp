@@ -22,7 +22,7 @@
 #ifndef PHONOMETRICA_STATS_HOST_PRINTERS_HPP
 #define PHONOMETRICA_STATS_HOST_PRINTERS_HPP
 
-#include <phon/analysis/model.hpp>
+#include <phon/statistics/model.hpp>
 
 namespace phonometrica {
 class Isolate;

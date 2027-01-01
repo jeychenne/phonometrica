@@ -1,0 +1,1513 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 12/04/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: see header.                                                                                                *
+ *                                                                                                                     *
+ * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
+ * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
+ * on published statistical literature and reference R implementations.                                                *
+ * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
+ * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
+ * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
+ * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
+#include <boost/math/distributions/normal.hpp>
+#include <Eigen/Dense>
+#include <phon/statistics/bayesian.hpp>
+#include <phon/statistics/log_gamma.hpp>
+#include <phon/statistics/family.hpp>
+#include <phon/statistics/waic.hpp>
+#include <phon/statistics/psis.hpp>
+#include <phon/statistics/hyper_rule.hpp>
+
+namespace phonometrica::stats {
+
+// The older update, used only when the design of the fit is not available (or
+// for a family bayesian_adjust does not handle): posterior precision = inverse
+// of the covariance of the maximum-likelihood fit + prior precision, one step
+// from the MLE (not the posterior mode, audit A5a-F8), σ fixed at its estimate
+// for a Gaussian response (audit A5a-F7).
+static void legacy_adjust(Model &model, const PriorSpec &priors)
+{
+	// p covers ALL coefficients, including the smooth-basis coefficients of a
+	// GAM: model.nfixed counts the parametric ones only (the leading block).
+	// The posterior update, the skewness correction and the Laplace term all
+	// need the full vector — with the parametric block alone, η̂ = Xβ̂ drops
+	// every smooth, which pushed a binomial GAM's intercept from −3.1 to
+	// −12.7 on kyphosis, and a p×p view of the full covariance reads the
+	// wrong entries as soon as there are two parametric terms. The posterior
+	// summary arrays still cover the parametric block, as their consumers
+	// expect.
+	const intptr_t p_par = model.nfixed;
+	intptr_t p = model.beta.size();
+	if (p <= 0 || p_par <= 0) return;
+	if (!model.has_vcov()) {
+		throw error("Cannot compute Bayesian posterior: variance-covariance matrix not available");
+	}
+	if (model.vcov.nrow() != p || model.vcov.ncol() != p) {
+		throw error("Cannot compute Bayesian posterior: covariance matrix is %×% for % coefficients",
+		            model.vcov.nrow(), model.vcov.ncol(), p);
+	}
+
+	// ── 1. Build the prior precision matrix for fixed effects ────────
+	//
+	// Λ_prior and Λ_prior μ_prior for the parametric coefficients
+	// (FixedEffectPrior: C' diag(1/s²) C, C unit triangular; diagonal for
+	// priors set by the user, not for the automatic ones, which are at the
+	// means of the numeric predictors).
+
+	const FixedEffectPrior fixed_prior = resolve_fixed_prior(priors, model.coef_names, p_par);
+	Eigen::MatrixXd prior_precision = Eigen::MatrixXd::Zero(p, p);
+	Eigen::VectorXd prior_info_mean = Eigen::VectorXd::Zero(p);   // Λ_prior μ_prior
+	fixed_prior.for_each_term([&](intptr_t k, intptr_t l, double v) { prior_precision(k, l) += v; },
+	                          [&](intptr_t k, double v) { prior_info_mean[k] += v; });
+
+	// For GAMs, the smoothing penalty S is already embedded in vcov (Bayesian
+	// interpretation: vcov = σ²(X'X + S)⁻¹ is the posterior covariance under
+	// the implicit smoothing prior N(0, σ² S⁻)). The smooth basis coefficients
+	// come after the parametric block (p_par) and get no further prior.
+
+	// ── 2. Compute posterior covariance and mean ─────────────────────
+	//
+	// H_lik = vcov⁻¹ (Fisher information from the frequentist fit)
+	// H_post = H_lik + Λ_prior
+	// Σ_post = H_post⁻¹
+	// β̂_post = Σ_post (H_lik β̂_MLE + Λ_prior μ_prior)
+
+	Eigen::Map<Matrix<double>> vcov_m(const_cast<double *>(model.vcov.data()), p, p);
+
+	// Invert vcov to get the Fisher information.
+	Eigen::LDLT<Eigen::MatrixXd> ldlt(vcov_m);
+	Eigen::MatrixXd H_lik = ldlt.solve(Eigen::MatrixXd::Identity(p, p));
+
+	// Add prior precision.
+	Eigen::MatrixXd H_post = H_lik + prior_precision;
+
+	// Posterior covariance.
+	Eigen::LDLT<Eigen::MatrixXd> post_ldlt(H_post);
+	Eigen::MatrixXd Sigma_post = post_ldlt.solve(Eigen::MatrixXd::Identity(p, p));
+
+	// Posterior mean.
+	Eigen::VectorXd beta_mle(p);
+	for (intptr_t j = 0; j < p; j++) {
+		beta_mle[j] = model.beta[j];
+	}
+
+	Eigen::VectorXd info_weighted = H_lik * beta_mle + prior_info_mean;
+	Eigen::VectorXd beta_post = post_ldlt.solve(info_weighted);
+
+	// ── 2b. Simplified Laplace correction (Tierney-Kadane skewness) ──
+	//
+	// The closed-form update above gives the (penalized) MAP β̂.  For
+	// non-Gaussian likelihoods this is also the *mode* of the Gaussian
+	// approximation to the posterior, but the true posterior is skewed
+	// — its mean differs from its mode along the third-derivative
+	// direction.  The leading correction is
+	//
+	//   δ_j  =  ½ Σ_i ℓ'''(η̂_i) · (Σ_post x_i)_j · (x_i' Σ_post x_i)
+	//
+	// derived by expanding the log-posterior to third order around β̂
+	// and integrating against the Gaussian envelope via Wick's theorem.
+	// For Gaussian likelihoods ℓ'''(η) ≡ 0 ⇒ δ ≡ 0, so the Gaussian
+	// path is bit-identical to the pre-SLA behaviour.
+	//
+	// β̂_MAP (saved here) is what the log-marginal Laplace term and the
+	// `posterior_mode` summary report below need; β̂_post + δ becomes
+	// the reported `posterior_mean`.
+	//
+	// Reference: Rue, Martino & Chopin (2009), §3.2.2; Tierney & Kadane
+	// (1986), JASA 81(393).  Cost: one n×p² mat-mul.  Skipped silently
+	// when the design matrix is unavailable (model loaded from a saved
+	// analysis without X/y) or the family lacks `loglik_d3` plumbing.
+	Eigen::VectorXd beta_map = beta_post;
+	{
+		static const bool diag_sla_on = []() {
+			const char *e = std::getenv("PHON_DIAG_SLA");
+			return e && e[0] && e[0] != '0';
+		}();
+
+		intptr_t n = model.nobs;
+		bool have_design = !model.X.empty() && model.X.ndim() == 2
+		                && model.X.nrow() == n && model.X.ncol() >= p
+		                && !model.y.empty() && model.y.size() == n;
+
+		if (have_design)
+		{
+			// Build the family with its dispersion parameters, mirroring
+			// the pattern in emmeans.cpp / mixed_model.cpp.
+			Family fam = Family::from_name(model.family);
+			if (model.is_negbin())  fam = Family::negbin(model.theta);
+			if (model.is_beta())    fam = Family::beta(model.phi);
+			if (model.is_student()) fam = Family::student(model.sigma, model.nu);
+
+			if (fam.loglik_d3 && fam.linkinv)
+			{
+				Eigen::Map<Matrix<double>> Xm(const_cast<double *>(model.X.data()), n, p);
+				Eigen::Map<ColVector<double>> ym(const_cast<double *>(model.y.data()), n);
+
+				// η̂ at the MAP, with offset if present.
+				Eigen::VectorXd eta_hat = Xm * beta_map;
+				if (!model.offset.empty()) {
+					Eigen::Map<const Eigen::VectorXd> off(model.offset.data(), n);
+					eta_hat += off;
+				}
+				Eigen::VectorXd mu_hat = fam.linkinv(eta_hat);
+				Eigen::VectorXd ell3   = fam.loglik_d3(ym, mu_hat, eta_hat);
+
+				// A = X Σ_post   (n × p).  Row i of A is (Σ_post x_i)^T.
+				Eigen::MatrixXd A = Xm * Sigma_post;
+
+				// σ²_{η,i} = x_i' Σ_post x_i = X_{i:} · A_{i:}.
+				Eigen::VectorXd var_eta(n);
+				for (intptr_t i = 0; i < n; i++)
+					var_eta[i] = Xm.row(i).dot(A.row(i));
+
+				// s_i = ½ ℓ'''(η̂_i) σ²_{η,i};  δ = A' s.
+				Eigen::VectorXd s = 0.5 * ell3.cwiseProduct(var_eta);
+				Eigen::VectorXd delta = A.transpose() * s;
+
+				if (diag_sla_on)
+				{
+					std::string fam_buf(model.family.data(), model.family.size());
+					std::fprintf(stderr,
+						"\n=== PHON_DIAG_SLA: bayesian_adjust ===\n");
+					std::fprintf(stderr,
+						"family=%s  n=%lld  p=%lld\n",
+						fam_buf.c_str(), (long long) n, (long long) p);
+					std::fprintf(stderr,
+						"%-28s %14s %14s %14s\n",
+						"coef", "MAP", "delta", "SLA_mean");
+					for (intptr_t j = 0; j < p; j++)
+					{
+						std::string cname_buf("(?)");
+						if (j < model.coef_names.size()) {
+							cname_buf = std::string(model.coef_names[j].data(),
+							                        model.coef_names[j].size());
+						}
+						std::fprintf(stderr,
+							"%-28s %14.6f %14.6f %14.6f\n",
+							cname_buf.c_str(), beta_map[j], delta[j], beta_map[j] + delta[j]);
+					}
+					std::fprintf(stderr, "=== end PHON_DIAG_SLA ===\n\n");
+				}
+
+				beta_post = beta_map + delta;
+			}
+		}
+	}
+
+	// ── 3. Extract posterior summaries ───────────────────────────────
+
+	boost::math::normal_distribution<double> normal;
+	double z_975 = boost::math::quantile(normal, 0.975); // ≈ 1.96
+
+	model.posterior_mean = Array<double>(p_par, 0.0);
+	model.posterior_mode = Array<double>(p_par, 0.0);
+	model.posterior_median = Array<double>(p_par, 0.0);
+	model.posterior_sd = Array<double>(p_par, 0.0);
+	model.ci_lower = Array<double>(p_par, 0.0);
+	model.ci_upper = Array<double>(p_par, 0.0);
+	model.pd = Array<double>(p_par, 0.0);
+
+	for (intptr_t j = 0; j < p_par; j++)
+	{
+		double mean = beta_post[j];
+		double var = Sigma_post(j, j);
+		double sd = (var > 0) ? std::sqrt(var) : 0.0;
+
+		model.posterior_mean[j] = mean;
+		model.posterior_mode[j] = beta_map[j];   // β̂_MAP (pre-SLA)
+		model.posterior_median[j] = mean;  // Gaussian: median = mean (kept; skew-normal median deferred)
+		model.posterior_sd[j] = sd;
+		model.ci_lower[j] = mean - z_975 * sd;
+		model.ci_upper[j] = mean + z_975 * sd;
+
+		// Probability of direction: P(sign(β) = sign(β̂_post))
+		// = Φ(|β̂_post| / σ_post)   for the Gaussian approximation.
+		if (sd > 0) {
+			model.pd[j] = boost::math::cdf(normal, std::abs(mean) / sd);
+		} else {
+			model.pd[j] = 1.0;
+		}
+	}
+
+	// ── 4. Update vcov to posterior covariance ───────────────────────
+
+	for (intptr_t i = 0; i < p; i++) {
+		for (intptr_t j = 0; j < p; j++) {
+			model.vcov(i, j) = Sigma_post(i, j);
+		}
+	}
+
+	// Also update beta to the posterior mean (used by EMMs, predict, etc.)
+	for (intptr_t j = 0; j < p; j++) {
+		model.beta[j] = beta_post[j];
+	}
+
+	// The coefficient table describes N(beta, vcov): so do the post hoc
+	// functions and predict() for any linear function of β (audit A7-F9).
+	model.posterior = PosteriorForm();
+	model.posterior.kind = "gaussian";
+
+	// Recompute se/stat from posterior (these are now posterior SD / posterior z-score).
+	// We keep se and stat populated for compatibility with existing display code,
+	// but they represent posterior SD and posterior mean / posterior SD, not
+	// frequentist standard errors and Wald statistics.
+	for (intptr_t j = 0; j < p; j++)
+	{
+		model.se[j] = std::sqrt(std::max(Sigma_post(j, j), 0.0));
+		model.stat[j] = (model.se[j] > 0) ? model.beta[j] / model.se[j] : 0.0;
+		// p-values are not meaningful in Bayesian context; set to NaN.
+		model.p[j] = std::numeric_limits<double>::quiet_NaN();
+	}
+
+	// ── 5. Hyperparameter posteriors (variance components) ──────────
+	//
+	// For random-effect SDs, we report the MLE point estimate with a
+	// rough posterior SD derived from the delta method on the outer
+	// Hessian (when available). Full hyperparameter posteriors require
+	// the grid integration of Phase 2.
+	//
+	// For Gaussian models — even fixed-effects-only ones — we always
+	// emit sd(residual) as a hyperparameter. brms reports it the same
+	// way, and downstream tooling (tests, check_prior_scale_mismatch
+	// in fitting.cpp) looks it up by name.
+
+	{
+		intptr_t n_re = 0;
+		for (intptr_t g = 0; g < model.random_effects.size(); g++) {
+			n_re += model.random_effects[g].term_names.size();
+		}
+		intptr_t n_hyper = n_re + (model.is_gaussian() ? 1 : 0);
+
+		if (n_hyper > 0)
+		{
+			model.hyper_names = Array<String>(n_hyper, String());
+			model.hyper_posterior_mean = Array<double>(n_hyper, 0.0);
+			model.hyper_posterior_sd = Array<double>(n_hyper, std::numeric_limits<double>::quiet_NaN());
+			model.hyper_ci_lower = Array<double>(n_hyper, std::numeric_limits<double>::quiet_NaN());
+			model.hyper_ci_upper = Array<double>(n_hyper, std::numeric_limits<double>::quiet_NaN());
+
+			intptr_t idx = 0;
+			for (intptr_t g = 0; g < model.random_effects.size(); g++)
+			{
+				auto &re = model.random_effects[g];
+				for (intptr_t t = 0; t < re.term_names.size(); t++)
+				{
+					// Name: "sd(term|group)"
+					std::string name = "sd(" + std::string(re.term_names[t].data(), re.term_names[t].size())
+					                 + "|" + std::string(re.group_name.data(), re.group_name.size()) + ")";
+					model.hyper_names[idx] = String(name);
+					model.hyper_posterior_mean[idx] = std::sqrt(std::max(re.variance[t], 0.0));
+					idx++;
+				}
+			}
+
+			if (model.is_gaussian())
+			{
+				model.hyper_names[idx] = "sd(residual)";
+				model.hyper_posterior_mean[idx] = model.rse;
+
+				// Delta-method posterior SD on σ. For a Gaussian fit the
+				// classical conjugate posterior is σ² | y ~ Inv-Gamma((n-p)/2,
+				// RSS/2), giving var(σ̂) ≈ σ̂² / (2·df). We use the Gaussian
+				// approximation around σ̂ for the 95% CrI; for n >> p this
+				// agrees with brms' HMC posterior to ~2% on representative
+				// datasets (e.g. InstEval M1: 0.0110 vs brms 0.0108).
+				intptr_t df = model.nobs - model.nfixed;
+				if (df > 0 && model.rse > 0)
+				{
+					double sd_sigma = model.rse / std::sqrt(2.0 * static_cast<double>(df));
+					model.hyper_posterior_sd[idx] = sd_sigma;
+					model.hyper_ci_lower[idx] = std::max(0.0, model.rse - z_975 * sd_sigma);
+					model.hyper_ci_upper[idx] = model.rse + z_975 * sd_sigma;
+				}
+				idx++;
+			}
+		}
+	}
+
+	// ── 6. Laplace log marginal likelihood ───────────────────────────
+	//
+	// log p(y) ≈ log f(β̂_MAP) + (p/2) log(2π) - 0.5 log det(H_post)
+	//
+	// where f(β̂_MAP) = p(y|β̂_MAP) × π(β̂_MAP).  Evaluated at the *mode*
+	// β̂_MAP (= `beta_map`), NOT at the SLA-corrected mean — the
+	// Laplace approximation is a Gaussian envelope around the mode.
+	{
+		static const double log_2pi = std::log(2.0 * M_PI);
+
+		// Log-likelihood at the posterior mode (quadratic approx from MLE).
+		Eigen::VectorXd shift = beta_map - beta_mle;
+		double loglik_post = model.loglik - 0.5 * shift.dot(H_lik * shift);
+
+		// Log-prior at the posterior mode.
+		// Skip smooth basis coefficients — their implicit smoothing prior is
+		// already folded into the Laplace term via vcov = σ²(X'X + S)⁻¹.
+		// The prior is a proper Gaussian on the parametric block, normalised
+		// (FixedEffectPrior: the map to the independent coordinates has
+		// determinant 1).
+		const double log_prior = -fixed_prior.nll(beta_map.head(p_par));
+
+		// log det(H_post) from the LDLT decomposition.
+		double log_det_H = 0;
+		Eigen::VectorXd diag_D = post_ldlt.vectorD();
+		for (intptr_t j = 0; j < p; j++)
+			log_det_H += std::log(std::max(diag_D[j], 1e-30));
+
+		model.log_marginal = loglik_post + log_prior
+		                   + 0.5 * p * log_2pi
+		                   - 0.5 * log_det_H;
+		model.log_marginal_se = 0.0;
+	}
+
+	// ── 7. WAIC ─────────────────────────────────────────────────────────
+	//
+	// Draw S posterior samples of β from the full posterior, compute
+	// pointwise log-likelihoods, and call compute_waic_from_loglik.
+	//
+	// For GAMs, model.beta and model.vcov include smooth basis coefficients
+	// (the parametric block has been updated above; the smooth block retains
+	// the penalized MLE, which IS the posterior under the implicit smoothing
+	// prior).  We draw the full coefficient vector so that smooth uncertainty
+	// is properly reflected in WAIC.
+
+	if (!model.X.empty() && !model.y.empty())
+	{
+		constexpr int S = 1000;
+		constexpr unsigned int SEED = 12345;
+
+		intptr_t n = model.nobs;
+
+		// Total coefficients: parametric + smooth basis (for GAMs).
+		// For non-GAMs, p_draw == nfixed.
+		intptr_t p_draw = model.beta.size();
+		if (model.X.ndim() == 2 && model.X.ncol() != p_draw)
+			p_draw = p;  // fallback to parametric-only
+
+		Eigen::Map<Matrix<double>> Xm(const_cast<double *>(model.X.data()), n, p_draw);
+		Eigen::Map<ColVector<double>> ym(const_cast<double *>(model.y.data()), n);
+
+		// Full posterior mean and covariance (parametric block adjusted,
+		// smooth block unchanged from penalized MLE).
+		Eigen::Map<ColVector<double>> beta_full(const_cast<double *>(model.beta.data()), p_draw);
+		Eigen::Map<Matrix<double>> vcov_full(const_cast<double *>(model.vcov.data()), p_draw, p_draw);
+
+		// Cholesky of full posterior covariance for correlated draws.
+		Eigen::LLT<Eigen::MatrixXd> chol_full(vcov_full);
+
+		if (chol_full.info() == Eigen::Success)
+		{
+			// Scalar inverse link.
+			std::function<double(double)> linkinv_fn;
+			if (model.family == "binomial" || model.family == "beta") {
+				linkinv_fn = [](double eta) { return 1.0 / (1.0 + std::exp(-eta)); };
+			} else if (model.family == "poisson" || model.family == "negbin") {
+				linkinv_fn = [](double eta) { return std::exp(std::clamp(eta, -30.0, 30.0)); };
+			} else {
+				// Gaussian, Student: identity link
+				linkinv_fn = [](double eta) { return eta; };
+			}
+
+			std::vector<double> loglik_matrix(n * S);
+			std::mt19937 rng(SEED);
+			std::normal_distribution<double> std_normal(0.0, 1.0);
+
+			for (int s = 0; s < S; s++)
+			{
+				// Draw β^(s) ~ N(β_full, Σ_full)
+				Eigen::VectorXd z(p_draw);
+				for (intptr_t j = 0; j < p_draw; j++)
+					z[j] = std_normal(rng);
+
+				Eigen::VectorXd beta_s = beta_full + chol_full.matrixL() * z;
+
+				// η = X β^(s) + offset
+				Eigen::VectorXd eta = Xm * beta_s;
+				if (!model.offset.empty()) {
+					Eigen::Map<const Eigen::VectorXd> off(model.offset.data(), n);
+					eta += off;
+				}
+
+				for (intptr_t i = 0; i < n; i++)
+				{
+					double mu_i = linkinv_fn(eta[i]);
+					loglik_matrix[i * S + s] = pointwise_loglik_at(ym[i], eta[i], mu_i, model);
+				}
+			}
+
+			compute_waic_from_loglik(model, loglik_matrix, n, S);
+			compute_loo_from_loglik(model, loglik_matrix, n, S);
+		}
+		// If Cholesky fails (ill-conditioned penalty matrix), WAIC/LOO are skipped.
+	}
+
+	// ── 8. Set estimation method and store priors ───────────────────
+
+	model.estimation = Estimation::Bayesian;
+	model.priors = priors;
+}
+
+
+// =====================================================================
+// Models without random effects: the posterior itself (audit A5a-F6, F7, F8)
+// =====================================================================
+
+namespace {
+
+const double LOG_2PI = std::log(2.0 * M_PI);
+
+double z975()
+{
+	static const double z = boost::math::quantile(boost::math::normal_distribution<double>(), 0.975);
+	return z;
+}
+
+// One coefficient of a mixture of normals Σ_k w_k N(m_k, s_k²).
+struct Mixture1D
+{
+	const std::vector<double> &w;
+	std::vector<double> m, s;
+
+	double cdf(double x) const
+	{
+		static const boost::math::normal_distribution<double> normal;
+		double c = 0.0;
+		for (size_t k = 0; k < w.size(); k++) c += w[k] * boost::math::cdf(normal, (x - m[k]) / s[k]);
+		return c;
+	}
+
+	// Equal-tailed quantile, by bisection from mean ± 12 SD (widened if needed).
+	double quantile(double q, double mean, double sd) const
+	{
+		double lo = mean - 12.0 * sd, hi = mean + 12.0 * sd;
+		for (int i = 0; i < 20 && cdf(lo) > q; i++) lo -= 12.0 * sd;
+		for (int i = 0; i < 20 && cdf(hi) < q; i++) hi += 12.0 * sd;
+		for (int it = 0; it < 100 && hi - lo > 1e-13 * (std::abs(lo) + std::abs(hi) + sd); it++)
+		{
+			const double mid = 0.5 * (lo + hi);
+			if (cdf(mid) < q) lo = mid;
+			else hi = mid;
+		}
+		return 0.5 * (lo + hi);
+	}
+};
+
+void clear_tests(Model &model, intptr_t p)
+{
+	for (intptr_t j = 0; j < p; j++)
+	{
+		model.se[j] = std::sqrt(std::max(model.vcov(j, j), 0.0));
+		model.stat[j] = (model.se[j] > 0) ? model.beta[j] / model.se[j] : 0.0;
+		model.p[j] = std::numeric_limits<double>::quiet_NaN();
+	}
+}
+
+// ── Gaussian response: σ integrated out (audit A5a-F7) ──────────────
+//
+// Given σ, the posterior of β is exactly normal (conjugate):
+//
+//   β | σ, y ~ N(H⁻¹b, H⁻¹),  H = X'X/σ² + Λ,  b = X'y/σ² + Λμ₀,
+//
+// with Λ, Λμ₀ the precision and linear term of the fixed-effect prior. With
+// β integrated out, the marginal posterior density of t = log σ is
+//
+//   g(t) = log p(y | σ) + log p_σ(σ) + t,
+//   log p(y | σ) = −(n/2) log 2π − n t + ½ log|Λ| − ½ log|H| − ½ (y'y/σ² + μ₀'Λμ₀ − b'H⁻¹b),
+//
+// (the residual prior p_σ, with the Jacobian of t). The posterior of β is
+// the mixture of the conditional normals over p(t | y), and the marginal
+// likelihood is ∫ exp g(t) dt. Both integrals are one-dimensional and are
+// done by the trapezoidal rule on a grid in t centred at the mode of g, with
+// a step of 0.2 posterior SD of t, wide enough that the density at the ends
+// is below e⁻³⁰ of its maximum: for an analytic integrand the error of this
+// rule is many orders of magnitude below the digits printed. The summaries
+// of σ (mean, SD, equal-tailed interval) use a grid twenty times finer
+// (its CDF is interpolated linearly between the nodes).
+bool gaussian_posterior(Model &model, const PriorSpec &priors, const FixedEffectPrior &fp,
+                        const Eigen::MatrixXd &Lambda, const Eigen::VectorXd &Lambda_mu,
+                        const Eigen::Map<Matrix<double>> &Xm, const Eigen::VectorXd &y)
+{
+	const intptr_t n = Xm.rows(), p = Xm.cols();
+	if (!(model.rse > 0) || !std::isfinite(model.rse)) return false;
+
+	const Eigen::MatrixXd XtX = Xm.transpose() * Xm;
+	const Eigen::VectorXd Xty = Xm.transpose() * y;
+	const double yty = y.squaredNorm();
+	double c0 = 0.0;   // μ₀'Λμ₀ = Σ (m_j / s_j)², the prior being independent normals on Cβ, det C = 1
+	for (intptr_t j = 0; j < p; j++) c0 += (fp.mean[j] / fp.sd[j]) * (fp.mean[j] / fp.sd[j]);
+	const double half_log_det_Lambda = -fp.log_sd_sum();
+
+	struct Point { double g = -std::numeric_limits<double>::infinity(); Eigen::VectorXd mu; Eigen::MatrixXd cov; };
+	auto eval = [&](double t, bool full) {
+		Point pt;
+		const double e2 = std::exp(-2.0 * t);
+		Eigen::MatrixXd H = XtX * e2 + Lambda;
+		Eigen::LLT<Eigen::MatrixXd> llt(H);
+		if (llt.info() != Eigen::Success) return pt;
+		const Eigen::VectorXd b = Xty * e2 + Lambda_mu;
+		Eigen::VectorXd mu = llt.solve(b);
+		const double quad = yty * e2 + c0 - b.dot(mu);
+		double log_det_H = 0.0;
+		for (intptr_t j = 0; j < p; j++) log_det_H += 2.0 * std::log(llt.matrixL()(j, j));
+		const double g = -0.5 * double(n) * LOG_2PI - double(n) * t + half_log_det_Lambda - 0.5 * log_det_H - 0.5 * quad
+		               + priors.residual.log_density(std::exp(t)) + t;
+		if (!std::isfinite(g)) return pt;
+		pt.g = g;
+		if (full)
+		{
+			pt.mu = std::move(mu);
+			pt.cov = llt.solve(Eigen::MatrixXd::Identity(p, p));
+		}
+		return pt;
+	};
+	auto g_at = [&](double t) { return eval(t, false).g; };
+
+	// Mode of g: scan around log s, then golden section.
+	const double t0 = std::log(model.rse);
+	double t_best = t0, g_best = g_at(t0);
+	for (double t = t0 - 6.0; t <= t0 + 6.0; t += 0.05)
+	{
+		const double v = g_at(t);
+		if (v > g_best) { g_best = v; t_best = t; }
+	}
+	if (!std::isfinite(g_best)) return false;
+	{
+		const double gr = 0.5 * (std::sqrt(5.0) - 1.0);
+		double a = t_best - 0.05, b = t_best + 0.05;
+		double c = b - gr * (b - a), d = a + gr * (b - a), fc = g_at(c), fd = g_at(d);
+		for (int it = 0; it < 200 && b - a > 1e-10; it++)
+		{
+			if (fc > fd) { b = d; d = c; fd = fc; c = b - gr * (b - a); fc = g_at(c); }
+			else { a = c; c = d; fc = fd; d = a + gr * (b - a); fd = g_at(d); }
+		}
+		const double tm = 0.5 * (a + b), gm = g_at(tm);
+		if (gm > g_best) { t_best = tm; g_best = gm; }
+	}
+	double sd_t = 0.3;
+	{
+		const double h = 1e-3;
+		const double d2 = (g_at(t_best + h) - 2.0 * g_best + g_at(t_best - h)) / (h * h);
+		if (d2 < 0 && std::isfinite(d2)) sd_t = std::clamp(1.0 / std::sqrt(-d2), 1e-4, 10.0);
+	}
+
+	// Range: until the density is below e⁻³⁰ of its maximum.
+	double lo = t_best - 6.0 * sd_t, hi = t_best + 6.0 * sd_t;
+	for (int i = 0; i < 40 && g_at(lo) > g_best - 30.0; i++) lo -= 2.0 * sd_t;
+	for (int i = 0; i < 40 && g_at(hi) > g_best - 30.0; i++) hi += 2.0 * sd_t;
+
+	// Coarse grid: the mixture of β.
+	const intptr_t N = std::clamp<intptr_t>((intptr_t) std::ceil((hi - lo) / (0.2 * sd_t)) + 1, 41, 801);
+	const double h = (hi - lo) / double(N - 1);
+	std::vector<Point> pts((size_t) N);
+	std::vector<double> ts((size_t) N);
+	double gmax = -std::numeric_limits<double>::infinity();
+	for (intptr_t k = 0; k < N; k++)
+	{
+		ts[(size_t) k] = lo + h * double(k);
+		pts[(size_t) k] = eval(ts[(size_t) k], true);
+		gmax = std::max(gmax, pts[(size_t) k].g);
+	}
+	if (!std::isfinite(gmax)) return false;
+	std::vector<double> w;
+	std::vector<intptr_t> keep;
+	double wsum = 0.0;
+	for (intptr_t k = 0; k < N; k++)
+	{
+		const double trap = (k == 0 || k == N - 1) ? 0.5 : 1.0;
+		const double wk = std::isfinite(pts[(size_t) k].g) ? trap * std::exp(pts[(size_t) k].g - gmax) : 0.0;
+		if (wk > 1e-14)
+		{
+			w.push_back(wk);
+			keep.push_back(k);
+			wsum += wk;
+		}
+	}
+	if (!(wsum > 0)) return false;
+	for (auto &v : w) v /= wsum;
+	const intptr_t K = (intptr_t) keep.size();
+
+	// Mixture moments.
+	Eigen::VectorXd mean = Eigen::VectorXd::Zero(p);
+	Eigen::MatrixXd second = Eigen::MatrixXd::Zero(p, p);
+	for (intptr_t c = 0; c < K; c++)
+	{
+		const Point &pt = pts[(size_t) keep[(size_t) c]];
+		mean += w[(size_t) c] * pt.mu;
+		second += w[(size_t) c] * (pt.cov + pt.mu * pt.mu.transpose());
+	}
+	Eigen::MatrixXd cov = second - mean * mean.transpose();
+	cov = 0.5 * (cov + cov.transpose());
+
+	// Fine grid: σ and the marginal likelihood.
+	const intptr_t Nf = 20 * (N - 1) + 1;
+	const double hf = (hi - lo) / double(Nf - 1);
+	std::vector<double> gf((size_t) Nf);
+	double gfmax = -std::numeric_limits<double>::infinity();
+	for (intptr_t k = 0; k < Nf; k++)
+	{
+		gf[(size_t) k] = g_at(lo + hf * double(k));
+		gfmax = std::max(gfmax, gf[(size_t) k]);
+	}
+	std::vector<double> cdf((size_t) Nf, 0.0);
+	double m0 = 0.0, m1 = 0.0, m2 = 0.0;
+	auto dens = [&](intptr_t k) { return std::isfinite(gf[(size_t) k]) ? std::exp(gf[(size_t) k] - gfmax) : 0.0; };
+	for (intptr_t k = 1; k < Nf; k++)
+	{
+		const double d0 = dens(k - 1), d1 = dens(k);
+		const double s0 = std::exp(lo + hf * double(k - 1)), s1 = std::exp(lo + hf * double(k));
+		m0 += 0.5 * hf * (d0 + d1);
+		m1 += 0.5 * hf * (d0 * s0 + d1 * s1);
+		m2 += 0.5 * hf * (d0 * s0 * s0 + d1 * s1 * s1);
+		cdf[(size_t) k] = m0;
+	}
+	auto sigma_quantile = [&](double q) {
+		const double target = q * m0;
+		for (intptr_t k = 1; k < Nf; k++)
+		{
+			if (cdf[(size_t) k] >= target)
+			{
+				const double f = (cdf[(size_t) k] > cdf[(size_t) k - 1])
+				                 ? (target - cdf[(size_t) k - 1]) / (cdf[(size_t) k] - cdf[(size_t) k - 1]) : 0.0;
+				return std::exp(lo + hf * (double(k - 1) + f));
+			}
+		}
+		return std::exp(hi);
+	};
+
+	// ── Summaries of β ──
+	const Point mode_pt = eval(t_best, true);
+	model.posterior_mean = Array<double>(p, 0.0);
+	model.posterior_mode = Array<double>(p, 0.0);
+	model.posterior_median = Array<double>(p, 0.0);
+	model.posterior_sd = Array<double>(p, 0.0);
+	model.ci_lower = Array<double>(p, 0.0);
+	model.ci_upper = Array<double>(p, 0.0);
+	model.pd = Array<double>(p, 0.0);
+	for (intptr_t j = 0; j < p; j++)
+	{
+		Mixture1D mix{w, {}, {}};
+		mix.m.resize((size_t) K);
+		mix.s.resize((size_t) K);
+		for (intptr_t c = 0; c < K; c++)
+		{
+			const Point &pt = pts[(size_t) keep[(size_t) c]];
+			mix.m[(size_t) c] = pt.mu[j];
+			mix.s[(size_t) c] = std::sqrt(std::max(pt.cov(j, j), 1e-300));
+		}
+		const double sd = std::sqrt(std::max(cov(j, j), 0.0));
+		model.posterior_mean[j] = mean[j];
+		model.posterior_mode[j] = mode_pt.mu.size() == p ? mode_pt.mu[j] : mean[j];
+		model.posterior_sd[j] = sd;
+		model.ci_lower[j] = mix.quantile(0.025, mean[j], sd);
+		model.ci_upper[j] = mix.quantile(0.975, mean[j], sd);
+		model.posterior_median[j] = mix.quantile(0.5, mean[j], sd);
+		const double p_pos = 1.0 - mix.cdf(0.0);
+		model.pd[j] = std::clamp(std::max(p_pos, 1.0 - p_pos), 0.0, 1.0);
+	}
+	for (intptr_t i = 0; i < p; i++)
+	{
+		model.beta[i] = mean[i];
+		for (intptr_t j = 0; j < p; j++) model.vcov(i, j) = cov(i, j);
+	}
+	clear_tests(model, p);
+
+	// The mixture that the table and the post hoc functions summarise.
+	{
+		PosteriorForm pf;
+		pf.kind = "mixture";
+		pf.ncomp = K;
+		pf.dim = p;
+		pf.weight = w;
+		pf.mean.resize((size_t) (K * p));
+		pf.cov = ComponentCovariances(p);
+		pf.cov.reserve(K);
+		for (intptr_t c = 0; c < K; c++)
+		{
+			const Point &pt = pts[(size_t) keep[(size_t) c]];
+			for (intptr_t j = 0; j < p; j++) pf.mean[(size_t) (c * p + j)] = pt.mu[j];
+			pf.cov.append(pt.cov);
+			pf.disp.push_back(std::exp(ts[(size_t) keep[(size_t) c]]));   // σ, for the posterior predictive check
+		}
+		model.posterior = std::move(pf);
+	}
+
+	// ── σ ──
+	model.hyper_names = Array<String>(1, String("sd(residual)"));
+	model.hyper_posterior_mean = Array<double>(1, m1 / m0);
+	model.hyper_posterior_sd = Array<double>(1, std::sqrt(std::max(m2 / m0 - (m1 / m0) * (m1 / m0), 0.0)));
+	model.hyper_ci_lower = Array<double>(1, sigma_quantile(0.025));
+	model.hyper_ci_upper = Array<double>(1, sigma_quantile(0.975));
+
+	// ── Marginal likelihood: ∫ exp g(t) dt ──
+	model.log_marginal = gfmax + std::log(m0);
+	model.log_marginal_se = 0.0;
+
+	// ── WAIC and LOO: draws of (σ, β) from the mixture ──
+	{
+		constexpr int S = 1000;
+		constexpr unsigned int SEED = 12345;
+		std::vector<Eigen::MatrixXd> L((size_t) K);
+		for (intptr_t c = 0; c < K; c++)
+		{
+			Eigen::LLT<Eigen::MatrixXd> llt(pts[(size_t) keep[(size_t) c]].cov);
+			if (llt.info() != Eigen::Success) return true;   // summaries are done; WAIC skipped
+			L[(size_t) c] = llt.matrixL();
+		}
+		std::vector<double> cum((size_t) K);
+		double acc = 0.0;
+		for (intptr_t c = 0; c < K; c++) { acc += w[(size_t) c]; cum[(size_t) c] = acc; }
+		std::vector<double> loglik((size_t) n * S);
+		std::mt19937 rng(SEED);
+		std::normal_distribution<double> std_normal(0.0, 1.0);
+		std::uniform_real_distribution<double> unif(0.0, 1.0);
+		for (int s = 0; s < S; s++)
+		{
+			const double u = unif(rng) * acc;
+			const intptr_t c = std::min<intptr_t>(K - 1, std::lower_bound(cum.begin(), cum.end(), u) - cum.begin());
+			const Point &pt = pts[(size_t) keep[(size_t) c]];
+			Eigen::VectorXd z(p);
+			for (intptr_t j = 0; j < p; j++) z[j] = std_normal(rng);
+			const Eigen::VectorXd beta_s = pt.mu + L[(size_t) c] * z;
+			const Eigen::VectorXd fit = Xm * beta_s;
+			const double sigma = std::exp(ts[(size_t) keep[(size_t) c]]);
+			for (intptr_t i = 0; i < n; i++)
+				loglik[(size_t) i * S + s] = pointwise_loglik_gaussian(y[i], fit[i], sigma);
+		}
+		compute_waic_from_loglik(model, loglik, n, S);
+		compute_loo_from_loglik(model, loglik, n, S);
+	}
+	return true;
+}
+
+// ── Binomial and Poisson: the posterior mode (audit A5a-F6, F8) ──────
+//
+// The log posterior ℓ(β) − ½ (Cβ − m)'S⁻²(Cβ − m) is strictly concave for
+// these canonical links and a proper normal prior, so it has a single
+// maximum, also when the data are separated (the likelihood then rules out
+// one side and the prior the other). Newton's method with step halving
+// finds it: gradient X'(y − μ) − Λβ + Λμ₀, negative Hessian X'WX + Λ. It
+// starts from the maximum-likelihood estimate or from the prior mean,
+// whichever has the higher log posterior (the former is far out, but
+// finite, on separated data).
+bool glm_posterior_mode(const Family &fam, const FixedEffectPrior &fp, const Eigen::MatrixXd &Lambda,
+                        const Eigen::VectorXd &Lambda_mu, const Eigen::Map<Matrix<double>> &Xm,
+                        const ColVector<double> &y, const Eigen::VectorXd *off, const Eigen::VectorXd &beta_mle,
+                        Eigen::VectorXd &beta, Eigen::MatrixXd &H, double &logpost)
+{
+	const intptr_t n = Xm.rows();
+	auto eta_of = [&](const Eigen::VectorXd &b) {
+		ColVector<double> e = Xm * b;
+		if (off) e += *off;
+		return e;
+	};
+	auto f_of = [&](const Eigen::VectorXd &b) {
+		const ColVector<double> e = eta_of(b);
+		const ColVector<double> mu = fam.linkinv(e);
+		const double v = fam.loglik_at(y, e, mu) - fp.nll(b);
+		return std::isfinite(v) ? v : -std::numeric_limits<double>::infinity();
+	};
+	auto derivs = [&](const Eigen::VectorXd &b, ColVector<double> &score, ColVector<double> &wt) {
+		const ColVector<double> e = eta_of(b);
+		if (fam.derivs_eta)
+		{
+			fam.derivs_eta(y, e, &score, &wt);
+			return;
+		}
+		const ColVector<double> mu = fam.linkinv(e);
+		const ColVector<double> me = fam.mu_eta(mu), v = fam.variance(mu);
+		score.resize(n);
+		wt.resize(n);
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const double vi = std::max(v[i], 1e-300);
+			score[i] = (y[i] - mu[i]) * me[i] / vi;
+			wt[i] = me[i] * me[i] / vi;
+		}
+	};
+
+	Eigen::VectorXd prior_mean = Lambda.ldlt().solve(Lambda_mu);
+	beta = prior_mean;
+	double f = f_of(beta);
+	if (beta_mle.allFinite())
+	{
+		const double f_mle = f_of(beta_mle);
+		if (f_mle > f) { beta = beta_mle; f = f_mle; }
+	}
+	if (!std::isfinite(f)) return false;
+
+	// λ² = g'H⁻¹g, the Newton decrement, is the squared length of the step in
+	// posterior SD units (twice the predicted gain of the log posterior): it is
+	// free of the scale of the data. Once it is small the step is taken whole
+	// (near the mode the gain falls below the rounding of the log posterior,
+	// and a line search could no longer see it); the search stops when it is
+	// below 1e-14, a step of 1e-7 posterior SD, after which one more step
+	// would move the mode by about 1e-14 SD (quadratic convergence).
+	bool converged = false;
+	ColVector<double> score, wt;
+	double last_decrement = std::numeric_limits<double>::infinity();
+	for (int it = 0; it < 200 && !converged; it++)
+	{
+		derivs(beta, score, wt);
+		const Eigen::VectorXd grad = Xm.transpose() * score - Lambda * beta + Lambda_mu;
+		H = Xm.transpose() * wt.asDiagonal() * Xm + Lambda;
+		Eigen::LLT<Eigen::MatrixXd> llt(H);
+		if (llt.info() != Eigen::Success) return false;
+		const Eigen::VectorXd step = llt.solve(grad);
+		const double decrement = grad.dot(step);
+		if (!(decrement >= 0) || !std::isfinite(decrement)) return false;
+		last_decrement = decrement;
+		if (decrement < 1e-6)
+		{
+			beta += step;
+			f = f_of(beta);
+			if (decrement < 1e-14) converged = true;
+			continue;
+		}
+		double t = 1.0;
+		Eigen::VectorXd b_new = beta + step;
+		double f_new = f_of(b_new);
+		while (!(f_new >= f + 1e-4 * t * decrement) && t > 1e-12)
+		{
+			t *= 0.5;
+			b_new = beta + t * step;
+			f_new = f_of(b_new);
+		}
+		if (!(f_new >= f)) break;
+		beta = b_new;
+		f = f_new;
+	}
+	if (!converged && last_decrement < 1e-10) converged = true;
+	if (!std::isfinite(f)) return false;
+	derivs(beta, score, wt);
+	H = Xm.transpose() * wt.asDiagonal() * Xm + Lambda;
+	logpost = f;
+	return converged;
+}
+
+// ── Binomial and Poisson: WAIC and LOO from weighted draws ───────────
+//
+// Log-likelihood of one observation from η (logit and log links), in the
+// forms of Family::loglik_at: accurate for every η.
+inline double glm_pointwise_eta(bool binomial, double y, double eta)
+{
+	if (binomial)
+	{
+		double ll = 0;
+		if (y != 0) ll -= y * detail::log1pexp(-eta);
+		if (y != 1) ll -= (1.0 - y) * detail::log1pexp(eta);
+		return ll;
+	}
+	return y * eta - std::exp(eta) - log_gamma(y + 1.0);
+}
+
+// The upper triangular A with A A' = V (see bayesian_adjust).
+bool upper_cholesky(const Eigen::MatrixXd &V, Eigen::MatrixXd &A)
+{
+	Eigen::LLT<Eigen::MatrixXd> llt(V.reverse());
+	if (llt.info() != Eigen::Success) return false;
+	A = Eigen::MatrixXd(llt.matrixL()).reverse();
+	return true;
+}
+
+// WAIC and LOO of a binomial or Poisson model without hyperparameters, from
+// the draws of bayesian_adjust: T draws of β from a multivariate t, with
+// log_w the logarithm of the posterior density over that of the t, up to a
+// constant. Returns false, with the model untouched, if there are too few
+// of them.
+//
+// The criteria were computed from 1000 draws of N(β̂ + δ, Σ), taken as draws
+// of the posterior: they were those of the normal approximation. On a small
+// or sparse sample the posterior has a longer tail on the side of the rarer
+// outcome, and LOO-IC was too low, with a low Pareto k, which only measures
+// the tail of 1/p(y_i | β) over the draws it is given (external review,
+// 2026-12-20: y ~ 1 with one success in ten, LOO-IC 8.58 and k 0.23 for an
+// exact 11.69; the error is about -0.1 with ten successes in a hundred).
+// With the weights, the draws stand for the posterior itself: WAIC takes
+// weighted means and variances (weights truncated as for the coefficients),
+// and LOO smooths the ratios w_s / p(y_i | β_s), whose k now tells whether
+// the draws reach the posterior without observation i.
+//
+// They do not when that posterior is far from the posterior: an observation
+// which is the only one of its kind (the single success of a cell), without
+// which the data are separated and the posterior rests on the prior, many
+// SDs away. For the observations whose k is above the threshold, at most
+// MAX_REFITS of them (the highest k first), the posterior without the
+// observation is sampled in its turn: a t at the mean and with the
+// covariance of the weighted draws, drawn again up to four times while
+// fewer than half of the draws count (as for separated data in
+// bayesian_adjust), and elpd_i = log E[p(y_i | β)] over these draws, with
+// the k of their weights. The result replaces the first one if its k is
+// lower. The priors are those of the fit: the default ones, scaled to the
+// response, are not recomputed without the observation.
+bool glm_weighted_waic_loo(Model &model, const FixedEffectPrior &fp, const Eigen::Map<Matrix<double>> &Xm,
+                           const ColVector<double> &y, const Eigen::VectorXd &off, const Eigen::MatrixXd &draws,
+                           const Eigen::VectorXd &log_w, double ess)
+{
+	const double inf = std::numeric_limits<double>::infinity();
+	const intptr_t n = Xm.rows(), p = Xm.cols(), T = draws.rows();
+	// Half of the 1000 draws of the normal approximation: with many
+	// coefficients the t and the normal posterior of a large sample differ
+	// enough for fewer draws to count (40 % for 50 coefficients).
+	constexpr double MIN_ESS = 500.0;
+	if (T < 1000 || draws.cols() != p || log_w.size() != T || !(ess >= MIN_ESS)) return false;
+	const bool binomial = model.family == "binomial";
+	const bool has_offset = off.size() == n;
+
+	std::vector<double> loglik((size_t) n * (size_t) T);
+	{
+		Eigen::VectorXd e(n);
+		for (intptr_t t = 0; t < T; t++)
+		{
+			e.noalias() = Xm * draws.row(t).transpose();
+			if (has_offset) e += off;
+			for (intptr_t i = 0; i < n; i++) loglik[(size_t) i * T + t] = glm_pointwise_eta(binomial, y[i], e[i]);
+		}
+	}
+
+	// WAIC: weights truncated at their mean times √T (Ionides 2008).
+	{
+		const double mx = log_w.maxCoeff();
+		Eigen::VectorXd W = (log_w.array() - mx).exp();
+		W /= W.sum();
+		W = W.cwiseMin(std::sqrt((double) T) / (double) T);
+		std::vector<double> lw((size_t) T);
+		for (intptr_t t = 0; t < T; t++) lw[(size_t) t] = W[t] > 0 ? std::log(W[t]) : -inf;
+		compute_waic_from_loglik(model, loglik, n, T, lw.data());
+	}
+	compute_loo_from_loglik(model, loglik, n, T, log_w.data());
+	if (model.pareto_k.size() != n) return true;
+
+	// The observations whose ratios have a heavy tail, the heaviest first.
+	std::vector<intptr_t> flagged;
+	for (intptr_t i = 0; i < n; i++)
+		if (!(model.pareto_k[i] <= model.pareto_k_threshold)) flagged.push_back(i);
+	if (flagged.empty()) return true;
+	std::stable_sort(flagged.begin(), flagged.end(), [&](intptr_t a, intptr_t b) { return model.pareto_k[a] > model.pareto_k[b]; });
+	constexpr size_t MAX_REFITS = 20;
+	constexpr int MAX_PASSES = 4;
+	constexpr double DF = 5.0;
+	if (flagged.size() > MAX_REFITS) flagged.resize(MAX_REFITS);
+
+	const intptr_t Tr = 2 * std::max<intptr_t>(500, T / 8);   // a quarter of the draws
+	const intptr_t Mr = psis_tail_length(Tr);
+	const double threshold = std::min(model.pareto_k_threshold, pareto_k_threshold(Tr));
+	NormalStream normal_draw(20261227u);
+	std::vector<double> lw((size_t) T), exc((size_t) psis_tail_length(T)), lwr((size_t) Tr), excr((size_t) Mr);
+	std::vector<intptr_t> order((size_t) T), orderr((size_t) Tr);
+	Eigen::MatrixXd D(Tr, p);
+	Eigen::VectorXd lli(Tr), e(n), g(p);
+
+	// Mean and covariance of the rows of B under the weights exp(l), l
+	// relative to its maximum.
+	auto moments = [&](const Eigen::MatrixXd &B, const std::vector<double> &l, Eigen::VectorXd &m, Eigen::MatrixXd &V) {
+		Eigen::VectorXd W(B.rows());
+		for (intptr_t t = 0; t < B.rows(); t++) W[t] = std::exp(l[(size_t) t]);
+		W /= W.sum();
+		m = B.transpose() * W;
+		const Eigen::MatrixXd c = B.rowwise() - m.transpose();
+		V = c.transpose() * W.asDiagonal() * c;
+		V = 0.5 * (V + V.transpose()).eval();
+	};
+
+	bool changed = false;
+	for (intptr_t i : flagged)
+	{
+		// The posterior without observation i, as the first draws see it.
+		double mx = -inf;
+		for (intptr_t t = 0; t < T; t++)
+		{
+			lw[(size_t) t] = log_w[t] == -inf ? -inf : log_w[t] - loglik[(size_t) i * T + t];
+			mx = std::max(mx, lw[(size_t) t]);
+		}
+		if (!std::isfinite(mx)) continue;
+		for (intptr_t t = 0; t < T; t++) lw[(size_t) t] -= mx;
+		psis_smooth_tail(lw, order, exc, (intptr_t) exc.size());
+		Eigen::VectorXd m;
+		Eigen::MatrixXd V, A;
+		moments(draws, lw, m, V);
+
+		double best_k = model.pareto_k[i], best_elpd = model.elpd_loo_i[i];
+		bool better = false;
+		for (int pass = 0; pass < MAX_PASSES; pass++)
+		{
+			if (!m.allFinite() || !upper_cholesky(V, A)) break;
+			double scale = 1.0, top = -inf;
+			for (intptr_t t = 0; t < Tr; t++)
+			{
+				if (t % 2 == 0)
+				{
+					for (intptr_t j = 0; j < p; j++) g[j] = normal_draw();
+					double chi2 = 0;
+					for (int c = 0; c < (int) DF; c++) { const double z = normal_draw(); chi2 += z * z; }
+					scale = 1.0 / std::sqrt(chi2 / DF);
+				}
+				else
+					g = -g;
+				const Eigen::VectorXd u = scale * g;
+				const Eigen::VectorXd b = m + A * u;
+				D.row(t) = b.transpose();
+				e.noalias() = Xm * b;
+				if (has_offset) e += off;
+				double others = 0;
+				for (intptr_t r = 0; r < n; r++)
+				{
+					const double l = glm_pointwise_eta(binomial, y[r], e[r]);
+					if (r == i) lli[t] = l;
+					else others += l;
+				}
+				const double lp = others - fp.nll(b);
+				const double log_q = -0.5 * (DF + (double) p) * std::log1p(u.squaredNorm() / DF);
+				lwr[(size_t) t] = std::isfinite(lp) && std::isfinite(lli[t]) ? lp - log_q : -inf;
+				top = std::max(top, lwr[(size_t) t]);
+			}
+			if (!std::isfinite(top)) break;
+			double s1 = 0, s2 = 0;
+			for (intptr_t t = 0; t < Tr; t++)
+			{
+				lwr[(size_t) t] -= top;
+				const double w = std::exp(lwr[(size_t) t]);
+				s1 += w;
+				s2 += w * w;
+			}
+			const double ess_r = s1 * s1 / s2;
+			const double k = psis_smooth_tail(lwr, orderr, excr, Mr);
+			// elpd_i = log(Σ w p(y_i | β) / Σ w); the largest lwr is 0.
+			double max_v = -inf;
+			for (intptr_t t = 0; t < Tr; t++)
+				if (lwr[(size_t) t] > -inf) max_v = std::max(max_v, lwr[(size_t) t] + lli[t]);
+			double sum_w = 0, sum_v = 0;
+			for (intptr_t t = 0; t < Tr; t++)
+			{
+				if (!(lwr[(size_t) t] > -inf)) continue;
+				sum_w += std::exp(lwr[(size_t) t]);
+				sum_v += std::exp(lwr[(size_t) t] + lli[t] - max_v);
+			}
+			const double elpd = max_v + std::log(sum_v) - std::log(sum_w);
+			if (std::isfinite(elpd) && k < best_k)
+			{
+				best_k = k;
+				best_elpd = elpd;
+				better = true;
+			}
+			if (ess_r >= 0.5 * (double) Tr && k <= threshold) break;
+			if (pass + 1 < MAX_PASSES) moments(D, lwr, m, V);
+		}
+		if (better)
+		{
+			model.pareto_k[i] = best_k;
+			model.elpd_loo_i[i] = best_elpd;
+			changed = true;
+		}
+	}
+	if (changed) set_loo_totals(model);
+	return true;
+}
+
+} // namespace
+
+
+void bayesian_adjust(Model &model, const PriorSpec &priors)
+{
+	const intptr_t p = model.beta.size();
+	const intptr_t n = model.nobs;
+	const bool have_design = p > 0 && model.nfixed == p && !model.X.empty() && model.X.ndim() == 2
+	                         && model.X.nrow() == n && model.X.ncol() == p && model.y.size() == n
+	                         && model.vcov.nrow() == p && model.vcov.ncol() == p;
+	const bool family_ok = model.family == "gaussian" || model.family == "binomial" || model.family == "poisson";
+	if (!have_design || !family_ok || !model.random_effects.empty())
+	{
+		legacy_adjust(model, priors);
+		return;
+	}
+
+	// The fixed-effect prior: precision Λ = C'S⁻²C and Λμ₀ (FixedEffectPrior).
+	const FixedEffectPrior fp = resolve_fixed_prior(priors, model.coef_names, p);
+	Eigen::MatrixXd Lambda = Eigen::MatrixXd::Zero(p, p);
+	Eigen::VectorXd Lambda_mu = Eigen::VectorXd::Zero(p);
+	fp.for_each_term([&](intptr_t k, intptr_t l, double v) { Lambda(k, l) += v; },
+	                 [&](intptr_t k, double v) { Lambda_mu[k] += v; });
+
+	Eigen::Map<Matrix<double>> Xm(const_cast<double *>(model.X.data()), n, p);
+	Eigen::VectorXd off;
+	if (!model.offset.empty() && model.offset.size() == n)
+		off = Eigen::Map<const Eigen::VectorXd>(model.offset.data(), n);
+
+	if (model.family == "gaussian")
+	{
+		Eigen::VectorXd y = Eigen::Map<const Eigen::VectorXd>(model.y.data(), n);
+		if (off.size() == n) y -= off;
+		if (!gaussian_posterior(model, priors, fp, Lambda, Lambda_mu, Xm, y))
+		{
+			legacy_adjust(model, priors);
+			return;
+		}
+		model.estimation = Estimation::Bayesian;
+		model.priors = priors;
+		return;
+	}
+
+	// ── Binomial, Poisson ──
+	const Family fam = Family::from_name(model.family);
+	Eigen::Map<ColVector<double>> ym(const_cast<double *>(model.y.data()), n);
+	const ColVector<double> y = ym;
+	Eigen::VectorXd beta_mle(p);
+	for (intptr_t j = 0; j < p; j++) beta_mle[j] = model.beta[j];
+	Eigen::VectorXd beta_map;
+	Eigen::MatrixXd H;
+	double logpost = 0.0;
+	const bool converged = glm_posterior_mode(fam, fp, Lambda, Lambda_mu, Xm, y, off.size() == n ? &off : nullptr,
+	                                          beta_mle, beta_map, H, logpost);
+	if (beta_map.size() != p || !beta_map.allFinite())
+	{
+		legacy_adjust(model, priors);
+		return;
+	}
+	if (!converged)
+	{
+		model.converged = false;
+		String w("The search for the posterior mode did not converge.");
+		if (!model.fit_warning.empty()) w.append(String("\n") + model.fit_warning);
+		model.fit_warning = std::move(w);
+	}
+	Eigen::LDLT<Eigen::MatrixXd> ldlt(H);
+	const Eigen::MatrixXd Sigma = ldlt.solve(Eigen::MatrixXd::Identity(p, p));
+
+	// Simplified Laplace correction of the mean (Tierney & Kadane 1986; Rue,
+	// Martino & Chopin 2009, §3.2.2), at the mode: expanding the log
+	// posterior to third order around β̂ and integrating against the normal
+	// approximation N(β̂, Σ) gives the mean β̂ + δ,
+	//
+	//   δ = ½ Σ_i ℓ'''(η̂_i) (Σ x_i)(x_i'Σx_i) = A'(½ ℓ''' ∘ σ²_η),  A = XΣ,
+	//
+	// (for the SD and the interval, see below). Checked against the
+	// exact posterior (two-dimensional quadrature) on 13 data sets, from 200
+	// observations to complete separation: the mean is closer to the exact
+	// mean than β̂ in every case, by a factor 3 to 100, and so are the bounds
+	// of the interval, but for one bound within 0.005 SD (B17 hand-over).
+	//
+	// δ is a first-order term: once it is of the order of the SD it no longer
+	// describes the posterior. With separated data and a wide prior it grows
+	// with the prior (N(0, 1000) on 22 separated observations: δ = 24 SD, a
+	// mean of 8159 for an exact 1244 with SD 648). The whole vector δ is
+	// therefore scaled down, direction kept, so that no |δ_j| exceeds
+	// MAX_SKEW_SHIFT SDs at the mode. On 54 coefficients of separated binary
+	// data and Poisson levels with zeros only, priors N(0, 10) to N(0, 1000),
+	// the bound 2.5 gives the smallest worst error of the mean, 0.68 exact SD
+	// (2: 0.88; 3: 0.83; without it: 51), and every mean inside the exact 95%
+	// interval; it never binds where δ is reliable (at most 1.8 SD on the 13
+	// data sets above, the separated ones with the default priors included).
+	const ColVector<double> eta_hat = [&] { ColVector<double> e = Xm * beta_map; if (off.size() == n) e += off; return e; }();
+	const ColVector<double> mu_hat = fam.linkinv(eta_hat);
+	Eigen::VectorXd beta_post = beta_map;
+	if (fam.loglik_d3)
+	{
+		const ColVector<double> ell3 = fam.loglik_d3(y, mu_hat, eta_hat);
+		const Eigen::MatrixXd A = Xm * Sigma;
+		Eigen::VectorXd s(n);
+		for (intptr_t i = 0; i < n; i++) s[i] = 0.5 * ell3[i] * Xm.row(i).dot(A.row(i));
+		Eigen::VectorXd delta = A.transpose() * s;
+		constexpr double MAX_SKEW_SHIFT = 2.5;
+		double ratio = 0.0;
+		for (intptr_t j = 0; j < p; j++) ratio = std::max(ratio, std::abs(delta[j]) / std::sqrt(std::max(Sigma(j, j), 1e-300)));
+		if (ratio > MAX_SKEW_SHIFT) delta *= MAX_SKEW_SHIFT / ratio;
+		if (delta.allFinite()) beta_post += delta;
+	}
+
+	// ── SD, interval and pd from weighted draws (fix batch 26, audit A5b-F11)
+	//
+	// N(β̂ + δ, Σ) has the mean right but not the shape: on a small binary
+	// sample the posterior is skewed, with its SD 2 to 7 % larger than that of
+	// the normal approximation and a bound 0.2 to 0.3 SD off, up to n = 120
+	// (audit, exact quadrature). Without hyperparameters its exact shape is
+	// cheap: T draws from a multivariate t with 5 degrees of freedom centred
+	// at the mode with scale Σ (antithetic pairs), weighted by the posterior
+	// over that density (W, truncated at their mean times √T, Ionides 2008)
+	// and by N(β̂, Σ) over it (U). The covariance, the quantiles and P(β > 0)
+	// are those of N(β̂, Σ), known exactly, plus the difference between the
+	// same quantity over the draws under W and under U (control variates, as
+	// for the correction of Bayesian GAMs: the difference vanishes where the
+	// posterior is normal, and is far less noisy than either estimate). The
+	// mean stays β̂ + δ. T is about what a quarter of a second allows, at most
+	// 64 000 (with 16 000 the bounds of the audit's cases were up to 0.066 SD
+	// off, with 64 000 0.03); below 1000 (tens of thousands of rows, where
+	// the posterior is normal to within its rounding) the normal
+	// approximation is kept.
+	Eigen::MatrixXd post_var = Sigma;
+	std::vector<DrawSummary> from_draws;
+	// The draws and their weights, kept for WAIC and LOO.
+	Eigen::MatrixXd kept_draws;
+	Eigen::VectorXd kept_log_w;
+	double kept_ess = 0.0;
+	// A sample of them, for the post hoc functions and predict(), and the normal
+	// distribution under which their second weights are taken.
+	ShapeDraws shape_draws;
+	Eigen::VectorXd ref_mean;
+	Eigen::MatrixXd ref_var;
+	{
+		const double cost = (double) n * ((double) p + 60.0) + 3.0 * (double) p * (double) p;
+		const intptr_t T = 2 * (intptr_t) std::min(32000.0, 0.5 * 2.5e8 / cost);
+		// The scale of the draws is the upper triangular A with A A' = Σ (the
+		// Cholesky factor of Σ with its rows and columns in reverse order,
+		// reversed): a change of origin or unit of a predictor maps β by an
+		// upper triangular matrix M (the intercept comes first), and A to M A,
+		// so that the draws, and every summary, follow it exactly.
+		auto upper_factor = [](const Eigen::MatrixXd &V, Eigen::MatrixXd &A) {
+			Eigen::LLT<Eigen::MatrixXd> llt(V.reverse());
+			if (llt.info() != Eigen::Success) return false;
+			A = Eigen::MatrixXd(llt.matrixL()).reverse();
+			return true;
+		};
+		Eigen::MatrixXd L0;
+		if (T >= 1000 && upper_factor(Sigma, L0) && std::isfinite(logpost))
+		{
+			constexpr double DF = 5.0;
+			Eigen::MatrixXd draws(T, p);
+			Eigen::VectorXd log_w(T), log_u(T), W, U;
+			NormalStream normal_draw(20261226u);
+			// Draws from a t centred at `centre` with scale L L'; W as above, and
+			// U against N(centre, L L'), which is N(β̂, Σ) in the first pass; the
+			// effective sample size of W.
+			auto draw = [&](const Eigen::VectorXd &centre, const Eigen::MatrixXd &L) -> double {
+				const Eigen::MatrixXd L_inv = L.triangularView<Eigen::Upper>().solve(Eigen::MatrixXd::Identity(p, p));
+				Eigen::VectorXd g(p);
+				double scale = 1.0;
+				for (intptr_t t = 0; t < T; t++)
+				{
+					if (t % 2 == 0)
+					{
+						for (intptr_t j = 0; j < p; j++) g[j] = normal_draw();
+						double chi2 = 0;
+						for (int c = 0; c < (int) DF; c++) { const double e = normal_draw(); chi2 += e * e; }
+						scale = 1.0 / std::sqrt(chi2 / DF);
+					}
+					else
+						g = -g;
+					const Eigen::VectorXd u = scale * g;   // L⁻¹(β − centre)
+					const Eigen::VectorXd b = centre + L * u;
+					draws.row(t) = b.transpose();
+					ColVector<double> e = Xm * b;
+					if (off.size() == n) e += off;
+					const double lp = fam.loglik_at(y, e, fam.linkinv(e)) - fp.nll(b);
+					const double log_q = -0.5 * (DF + (double) p) * std::log1p(u.squaredNorm() / DF);
+					log_w[t] = std::isfinite(lp) ? lp - logpost - log_q : -std::numeric_limits<double>::infinity();
+					log_u[t] = -0.5 * (L_inv * (b - centre)).squaredNorm() - log_q;
+				}
+				if (!std::isfinite(log_w.maxCoeff())) return 0.0;
+				W = (log_w.array() - log_w.maxCoeff()).exp();
+				W /= W.sum();
+				U = (log_u.array() - log_u.maxCoeff()).exp();
+				U /= U.sum();
+				return 1.0 / W.squaredNorm();
+			};
+			double ess = draw(beta_map, L0);
+			// Far from the normal approximation (separated data, whose posterior
+			// rests on the prior on one side, far beyond the curvature at the
+			// mode): the t again, at the mean and with the covariance of the
+			// weighted draws, up to three times while fewer than half of the
+			// draws count; the estimates are then those of the weighted draws
+			// alone (the normal approximation is no reference there).
+			bool adapted = false;
+			ref_mean = beta_map;
+			ref_var = Sigma;
+			for (int pass = 0; pass < 3 && ess > 0.0 && ess < 0.5 * (double) T; pass++)
+			{
+				const Eigen::VectorXd m = draws.transpose() * W;
+				const Eigen::MatrixXd c = draws.rowwise() - m.transpose();
+				Eigen::MatrixXd V = c.transpose() * W.asDiagonal() * c;
+				V = 0.5 * (V + V.transpose()).eval();
+				Eigen::MatrixXd A;
+				if (!m.allFinite() || !upper_factor(V, A)) break;
+				ess = draw(m, A);
+				adapted = true;
+				ref_mean = m;
+				ref_var = V;
+			}
+			// Diagnostic (PHON_DIAG_HYPER, as for the GAMs in regression.cpp).
+			if (const char *diag = std::getenv("PHON_DIAG_HYPER"); diag && diag[0] && diag[0] != '0')
+				std::fprintf(stderr, "[PHON_DIAG_HYPER] weighted draws: effective sample size %.1f of %ld%s\n", ess, (long) T,
+				             adapted ? " (adapted)" : "");
+			// Too few draws that count (separated data with many predictors,
+			// and a wide prior): say so. Against Stan on six separated models
+			// with 8 or 15 predictors, the SDs of the draws are within 2 % (one
+			// at 5 %) from an effective size of 1100 on, and up to 15 % off
+			// with the bounds 0.2 to 0.3 SD off at 44; at 1, the bounds are 2 to
+			// 3 SDs off and the normal approximation, which is then kept, is
+			// all there is (2026-12-22).
+			if (ess < RELIABLE_DRAWS_ESS)
+			{
+				const bool dropped = ess < USABLE_DRAWS_ESS;
+				String warn = String::format(
+					"The posterior of the coefficients is far from normal, and the weighted draws that give its standard "
+					"deviations and credible intervals are too few (effective sample size %.0f of %ld)%s: these are "
+					"unreliable. This happens when there are few observations for the number of predictors, in "
+					"particular if the data are separated. Remove predictors, set a narrower prior on the coefficients, or "
+					"confirm the results with Stan (Export to R).",
+					ess, (long) T, dropped ? ", so that a normal approximation was used instead" : "");
+				if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+				model.fit_warning.append(warn);
+				if (dropped) ess = 0.0;
+			}
+			if (ess > 0.0)
+			{
+				W = W.cwiseMin(std::sqrt((double) T) / (double) T);
+				W /= W.sum();
+				const Eigen::VectorXd mean_w = draws.transpose() * W;
+				const Eigen::MatrixXd cw = draws.rowwise() - mean_w.transpose();
+				Eigen::MatrixXd corrected = cw.transpose() * W.asDiagonal() * cw;
+				if (!adapted)
+				{
+					const Eigen::VectorXd mean_u = draws.transpose() * U;
+					const Eigen::MatrixXd cu = draws.rowwise() - mean_u.transpose();
+					corrected += Sigma - cu.transpose() * U.asDiagonal() * cu;
+				}
+				corrected = 0.5 * (corrected + corrected.transpose()).eval();
+				if (Eigen::LLT<Eigen::MatrixXd>(corrected).info() == Eigen::Success) post_var = corrected;
+				const std::vector<double> probs = {0.025, 0.5, 0.975};
+				const Eigen::VectorXd none;
+				for (intptr_t j = 0; j < p; j++)
+				{
+					const double sd_j = std::sqrt(std::max(Sigma(j, j), 0.0));
+					std::vector<double> ref_q(probs.size());
+					for (size_t a = 0; a < probs.size(); a++)
+						ref_q[a] = beta_map[j] + sd_j * boost::math::quantile(boost::math::normal_distribution<double>(), probs[a]);
+					const double ref_cdf0 = sd_j > 0 ? boost::math::cdf(boost::math::normal_distribution<double>(), -beta_map[j] / sd_j)
+					                                  : (beta_map[j] >= 0 ? 0.0 : 1.0);
+					from_draws.push_back(control_variate_summary(draws.col(j), W, adapted ? none : U, probs, ref_q, ref_cdf0));
+				}
+			}
+			if (ess > 0.0)
+			{
+				shape_draws = make_shape_draws(draws, W, U, beta_post, post_var, 0.5);
+				kept_ess = ess;
+				kept_draws = std::move(draws);
+				kept_log_w = std::move(log_w);
+			}
+		}
+	}
+
+	const double z = z975();
+	static const boost::math::normal_distribution<double> normal;
+	model.posterior_mean = Array<double>(p, 0.0);
+	model.posterior_mode = Array<double>(p, 0.0);
+	model.posterior_median = Array<double>(p, 0.0);
+	model.posterior_sd = Array<double>(p, 0.0);
+	model.ci_lower = Array<double>(p, 0.0);
+	model.ci_upper = Array<double>(p, 0.0);
+	model.pd = Array<double>(p, 0.0);
+	for (intptr_t j = 0; j < p; j++)
+	{
+		const double mean = beta_post[j];
+		const double sd = std::sqrt(std::max(post_var(j, j), 0.0));
+		model.posterior_mean[j] = mean;
+		model.posterior_mode[j] = beta_map[j];
+		model.posterior_sd[j] = sd;
+		if ((intptr_t) from_draws.size() == p)
+		{
+			model.posterior_median[j] = from_draws[(size_t) j].q[1];
+			model.ci_lower[j] = from_draws[(size_t) j].q[0];
+			model.ci_upper[j] = from_draws[(size_t) j].q[2];
+			const double pp = from_draws[(size_t) j].p_positive;
+			model.pd[j] = std::clamp(std::max(pp, 1.0 - pp), 0.0, 1.0);
+			continue;
+		}
+		model.posterior_median[j] = mean;
+		model.ci_lower[j] = mean - z * sd;
+		model.ci_upper[j] = mean + z * sd;
+		model.pd[j] = sd > 0 ? boost::math::cdf(normal, std::abs(mean) / sd) : 1.0;
+	}
+	for (intptr_t i = 0; i < p; i++)
+	{
+		model.beta[i] = beta_post[i];
+		for (intptr_t j = 0; j < p; j++) model.vcov(i, j) = post_var(i, j);
+	}
+	clear_tests(model, p);
+	// The post hoc functions and predict() take the mean and the covariance of
+	// the table (audit A7-F9), and their intervals and pd from a sample of the
+	// draws above, by the same control variates as the table: the quantiles of
+	// the reference, N(β̂, Σ), plus the difference between those of the draws
+	// under W and U. After an adaptation, the table takes the draws under W
+	// alone; here the reference is the last normal distribution, that of the
+	// mean and covariance of the draws before. Without draws (above), the
+	// table and the post hoc functions both take N(beta, vcov).
+	{
+		PosteriorForm pf;
+		pf.kind = "gaussian";
+		if (!shape_draws.empty())
+		{
+			pf.ncomp = 1;
+			pf.dim = p;
+			pf.weight.assign(1, 1.0);
+			pf.mean.assign(ref_mean.data(), ref_mean.data() + p);
+			pf.cov = ComponentCovariances(p);
+			pf.cov.append(ref_var);
+			pf.draws = std::move(shape_draws);
+		}
+		model.posterior = std::move(pf);
+	}
+
+	// Laplace approximation of the marginal likelihood at the mode:
+	// log p(y) ≈ ℓ(β̂) + log p(β̂) + (p/2) log 2π − ½ log|H|.
+	{
+		double log_det_H = 0.0;
+		const Eigen::VectorXd d = ldlt.vectorD();
+		for (intptr_t j = 0; j < p; j++) log_det_H += std::log(std::max(d[j], 1e-300));
+		model.log_marginal = logpost + 0.5 * double(p) * LOG_2PI - 0.5 * log_det_H;
+		model.log_marginal_se = 0.0;
+	}
+
+	// WAIC and LOO: from the weighted draws above (glm_weighted_waic_loo);
+	// without them (tens of thousands of rows, or too few draws that count),
+	// from draws of β from N(beta, Σ).
+	if (!glm_weighted_waic_loo(model, fp, Xm, y, off, kept_draws, kept_log_w, kept_ess))
+	{
+		constexpr int S = 1000;
+		constexpr unsigned int SEED = 12345;
+		Eigen::LLT<Eigen::MatrixXd> chol(Sigma);
+		if (chol.info() == Eigen::Success)
+		{
+			std::vector<double> loglik((size_t) n * S);
+			std::mt19937 rng(SEED);
+			std::normal_distribution<double> std_normal(0.0, 1.0);
+			for (int s = 0; s < S; s++)
+			{
+				Eigen::VectorXd zv(p);
+				for (intptr_t j = 0; j < p; j++) zv[j] = std_normal(rng);
+				const Eigen::VectorXd beta_s = beta_post + chol.matrixL() * zv;
+				ColVector<double> eta = Xm * beta_s;
+				if (off.size() == n) eta += off;
+				const ColVector<double> mu = fam.linkinv(eta);
+				for (intptr_t i = 0; i < n; i++) loglik[(size_t) i * S + s] = pointwise_loglik_at(ym[i], eta[i], mu[i], model);
+			}
+			compute_waic_from_loglik(model, loglik, n, S);
+			compute_loo_from_loglik(model, loglik, n, S);
+		}
+	}
+
+	model.estimation = Estimation::Bayesian;
+	model.priors = priors;
+}
+
+} // namespace phonometrica::stats

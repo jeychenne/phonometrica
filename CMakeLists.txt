@@ -48,7 +48,7 @@ cmake_dependent_option(WITH_ESPEAK "Enable text-to-phone conversion via espeak-n
 
 # This block comes before the add_subdirectory() calls below on purpose: add_definitions()
 # and include_directories() only reach subdirectories added after them, and test/stats_host
-# compiles the same phon/analysis sources as the application (they need _USE_MATH_DEFINES
+# compiles the same phon/statistics sources as the application (they need _USE_MATH_DEFINES
 # and BOOST_ROOT on Windows).
 
 if(WIN32)
@@ -104,7 +104,7 @@ add_subdirectory(phon/third_party/cmark-gfm EXCLUDE_FROM_ALL)
 # phon_engine is still built because the application links it.
 enable_testing()
 add_subdirectory(phon/engine EXCLUDE_FROM_ALL)
-# Headless statistics host: phon/analysis + the engine,
+# Headless statistics host: phon/statistics + the engine,
 # no GUI or application-layer dependency. Target: phon_stats.
 if(PHON_BUILD_TESTS)
     add_subdirectory(test/stats_host)
@@ -237,7 +237,8 @@ if(WITH_APPLICATION)
     file(GLOB APP_SOURCES
         phon/application/*.cpp
         phon/application/conc/*.cpp
-        phon/analysis/*.cpp
+        phon/speech/*.cpp
+        phon/statistics/*.cpp
     )
 
     # ---- Vendored compiled sources ----
@@ -258,10 +259,10 @@ if(WITH_APPLICATION)
 
     add_library(phon-app STATIC ${APP_SOURCES} ${VENDOR_APP_SOURCES} ${UTILS_SOURCES})
     # The samplers, the scaled residuals and the posterior predictive check are computed without fused multiply-adds, so
-    # that a seed gives the same draws on every processor (phon/analysis/sampling.hpp; the same in test/stats_host).
+    # that a seed gives the same draws on every processor (phon/statistics/sampling.hpp; the same in test/stats_host).
     if(NOT MSVC)
-        set_source_files_properties(phon/analysis/sampling.cpp phon/analysis/scaled_residuals.cpp
-                                    phon/analysis/posterior_predictive.cpp
+        set_source_files_properties(phon/statistics/sampling.cpp phon/statistics/scaled_residuals.cpp
+                                    phon/statistics/posterior_predictive.cpp
                                     PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()
     set_property(TARGET phon-app PROPERTY POSITION_INDEPENDENT_CODE ON)

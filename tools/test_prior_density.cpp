@@ -8,7 +8,7 @@
  *                                                                                                                    *
  * Created: 15/12/2026                                                                                                *
  *                                                                                                                    *
- * Purpose: check the density of the fixed-effect prior of Bayesian fits (FixedEffectPrior in phon/analysis/prior.hpp,*
+ * Purpose: check the density of the fixed-effect prior of Bayesian fits (FixedEffectPrior in statistics/prior.hpp,    *
  * fix batch 16, audit A5a-F1). The automatic priors are independent normals on Cβ, C unit triangular (the intercept  *
  * at the means of the columns, the other coefficients with their numeric components centred inside every product    *
  * column). Checked on y ~ x * z * f (8 coefficients): det C = 1 and C − I nilpotent; the log density FixedEffectPrior *
@@ -31,7 +31,7 @@
 #include <random>
 #include <vector>
 #include <boost/math/quadrature/gauss.hpp>
-#include <phon/analysis/prior.hpp>
+#include <phon/statistics/prior.hpp>
 
 using namespace phonometrica;
 using namespace phonometrica::stats;

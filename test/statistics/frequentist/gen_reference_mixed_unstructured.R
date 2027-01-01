@@ -9,7 +9,7 @@
 # finite-difference gradient (46 evaluations) and kept ten secant pairs: a
 # 7 x 7 term on 50,000 observations did not finish in half an hour, and a
 # singular one on 9,000 stopped 5e-3 below the maximum. The gradient is now
-# exact (GaussianSystem in phon/analysis/mixed_model.cpp).
+# exact (GaussianSystem in phon/statistics/mixed_model.cpp).
 #
 # Data, simulated (test/data/mixed_unstructured/): speakers x words, one
 # vowel per word, y ~ vowel + x + (1 + vowel | speaker) + (1 | word).

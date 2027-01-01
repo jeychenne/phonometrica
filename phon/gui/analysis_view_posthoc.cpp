@@ -27,8 +27,8 @@
 #include <QFont>
 #include <QMainWindow>
 #include <QStatusBar>
-#include <phon/analysis/emmeans.hpp>
-#include <phon/analysis/predict.hpp>
+#include <phon/statistics/emmeans.hpp>
+#include <phon/statistics/predict.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/model_report.hpp>
 #include <phon/gui/report_view.hpp>

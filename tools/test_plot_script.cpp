@@ -59,7 +59,7 @@
 #include <QTransform>
 #include <QXmlStreamReader>
 #include <phon/runtime.hpp>
-#include <phon/analysis/speech_utils.hpp>
+#include <phon/speech/speech_utils.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>

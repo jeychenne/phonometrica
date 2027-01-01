@@ -1,6 +1,6 @@
 # =====================================================================
 # gen_reference_scaled_residuals.R — simulation-based scaled residuals
-# (phon/analysis/scaled_residuals.cpp) against DHARMa 0.4.7 on the
+# (phon/statistics/scaled_residuals.cpp) against DHARMa 0.4.7 on the
 # engine's own simulations.
 # =====================================================================
 # Run:    Rscript --vanilla gen_reference_scaled_residuals.R <path to phon_stats>
@@ -12,7 +12,7 @@
 # (unconditional simulation, tags *_uncond); their tests are
 # Monte Carlo tests among the simulated data sets (see the header of
 # scaled_residuals.hpp). The simulated responses come from the samplers of
-# phon/analysis/sampling.hpp (fix batch 12), which give the same draws
+# phon/statistics/sampling.hpp (fix batch 12), which give the same draws
 # with every C++ standard library.
 #
 # What this script does:

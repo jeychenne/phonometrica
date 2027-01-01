@@ -5,7 +5,7 @@
 # Model M_K of test_gam.phon: three smooths on 83 binary observations. The
 # coefficient table, the curves, predict() and the post hoc functions take
 # the shape of the posterior from the weighted draws that the model keeps
-# (posterior_distribution in phon/analysis/emmeans.cpp). They used to rest
+# (posterior_distribution in phon/statistics/emmeans.cpp). They used to rest
 # on a mixture of normal distributions with the right means and SDs, which
 # is not skewed enough: its bounds were up to 0.7 posterior SD away from
 # Stan's (2026-12-23).

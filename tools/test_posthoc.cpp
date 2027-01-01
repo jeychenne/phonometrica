@@ -43,10 +43,10 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <phon/runtime.hpp>
-#include <phon/analysis/emmeans.hpp>
-#include <phon/analysis/predict.hpp>
-#include <phon/analysis/mixed_model.hpp>
-#include <phon/analysis/scaled_residuals.hpp>
+#include <phon/statistics/emmeans.hpp>
+#include <phon/statistics/predict.hpp>
+#include <phon/statistics/mixed_model.hpp>
+#include <phon/statistics/scaled_residuals.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>

@@ -3,7 +3,7 @@
 # gen_reference_gauss_hermite.py — the Gauss-Hermite rules for the standard
 # normal density with 2 to 203 nodes, computed with mpmath (50 digits), for
 # the ctest case family_numerics (tools/test_family_numerics.cpp), which
-# compares them with gauss_hermite_rule (phon/analysis/hyper_rule.hpp).
+# compares them with gauss_hermite_rule (phon/statistics/hyper_rule.hpp).
 #
 # The nodes are the zeros of the orthonormal Hermite polynomial p_m
 # (p_0 = 1, p_1 = x, sqrt(j + 1) p_{j+1} = x p_j - sqrt(j) p_{j-1}), found by

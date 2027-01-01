@@ -1,6 +1,6 @@
 # Export to R — self-test
 
-`export_r()` (phon/analysis/export_r.cpp) writes a folder with the data, an R
+`export_r()` (phon/statistics/export_r.cpp) writes a folder with the data, an R
 script that refits each exported model, and Phonometrica's estimates. This test
 runs the generated scripts in R and fails if R disagrees with Phonometrica.
 It is the inverse of `../frequentist/`, which generates R references and

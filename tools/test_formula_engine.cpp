@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 18/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: headless test of the formula engine over several columns (phon/analysis/formula_engine.cpp): the x, y, z   *
+ * Purpose: headless test of the formula engine over several columns (phon/statistics/formula_engine.cpp): the x, y, z *
  *          and x1 ... x9 variables, unbound variables, the functions of several values, the substitution of column    *
  *          names and the units of the results.                                                                        *
  *                                                                                                                     *
@@ -25,7 +25,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
-#include <phon/analysis/formula_engine.hpp>
+#include <phon/statistics/formula_engine.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/utils/xml.hpp>
 

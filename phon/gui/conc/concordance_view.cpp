@@ -76,7 +76,7 @@
 #include <phon/application/praat.hpp>
 #include <phon/application/protocol.hpp>
 #include <phon/application/protocol_apply.hpp>
-#include <phon/analysis/column_metrics.hpp>
+#include <phon/statistics/column_metrics.hpp>
 #include <phon/application/column_formula.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/toolbar_kit.hpp>

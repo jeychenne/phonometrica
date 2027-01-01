@@ -41,8 +41,8 @@
 #include <QStatusBar>
 #include <QUrl>
 #include <QVBoxLayout>
-#include <phon/analysis/export_r.hpp>
-#include <phon/analysis/fitting.hpp>
+#include <phon/statistics/export_r.hpp>
+#include <phon/statistics/fitting.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/file_dialog.hpp>
 
@@ -345,7 +345,7 @@ void AnalysisView::updateExportRButton()
 void AnalysisView::onExportToR()
 {
 	// Exports every model of the analysis that R can fit equivalently, in one
-	// folder with one script (see phon/analysis/export_r.hpp). The others
+	// folder with one script (see phon/statistics/export_r.hpp). The others
 	// (Bayesian fits, GAMs, ...) are listed with the reason before and after.
 	const QString title = tr("Export to R");
 	auto to_q = [](const String &s) { return QString::fromUtf8(s.data(), (int)s.size()); };

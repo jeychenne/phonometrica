@@ -40,8 +40,8 @@
 
 #include <phon/runtime.hpp>
 #include <phon/application/annotation.hpp>
-#include <phon/analysis/fitting.hpp>
-#include <phon/analysis/formula.hpp>
+#include <phon/statistics/fitting.hpp>
+#include <phon/statistics/formula.hpp>
 #include <phon/application/conc/formant_query.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/intensity_query.hpp>
