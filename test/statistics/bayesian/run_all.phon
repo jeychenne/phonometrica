@@ -102,6 +102,11 @@ import test_loo_sparse
 # on a grid.
 import test_loo_mixed
 
+# LOO-IC, WAIC and the SDs of the random effects with several random terms
+# (2026-12-31); references from Stan, with the effects of a term integrated
+# over by quadrature.
+import test_loo_several
+
 # Mixed models (fix batch 18, audit A5a-F3): the posterior of the variance
 # and dispersion parameters with the fixed effects integrated out, against
 # exact references from R; (1|g) against s(g, bs=re); the log marginal

@@ -192,6 +192,21 @@ struct GroupLayout
 		return Z_data[g][i * q[g] + t];
 	}
 
+	// The layout of group g alone.
+	GroupLayout only(intptr_t g) const
+	{
+		GroupLayout lay;
+		lay.G = 1;
+		lay.J = {J[g]};
+		lay.q = {q[g]};
+		lay.offset = {0};
+		lay.J_total = J[g] * q[g];
+		lay.group_indices = {group_indices[g]};
+		lay.Z_data = {Z_data[g]};
+		lay.n_obs = n_obs;
+		return lay;
+	}
+
 	// u-vector index for group g, level j, term t.
 	intptr_t u_idx(intptr_t g, intptr_t j, intptr_t t) const
 	{
@@ -1974,17 +1989,22 @@ struct SelectedInverse
 // itself for every observation, Var(η_i) under the normal approximation (WAIC
 // and LOO without draws); with `V` (p × p), c_i'Vc_i in place of c_i'S⁻¹c_i
 // (the Gaussian grid point gives S⁻¹ from its own, better conditioned solve;
-// the shift is then not computed).
+// the shift is then not computed). With `u_delta` and several random terms,
+// the same shift for u (empty without ell3):
+// δ_u = ½ M⁻¹ Σ_i ℓ‴(η̂_i) v_i z_i − M⁻¹K δ.
 static void latent_beta_moments(const LatentHessian &h, const Eigen::VectorXd *ell3,
                                 const Eigen::Map<Matrix<double>> &Xm, const GroupLayout &lay,
                                 intptr_t n, intptr_t p, Eigen::MatrixXd &vcov, Eigen::VectorXd &delta,
-                                Eigen::VectorXd *eta_var = nullptr, const Eigen::MatrixXd *V = nullptr)
+                                Eigen::VectorXd *eta_var = nullptr, const Eigen::MatrixXd *V = nullptr,
+                                Eigen::VectorXd *u_delta = nullptr)
 {
 	if (!V) vcov = h.llt_S.solve(Eigen::MatrixXd::Identity(p, p));
 	delta = Eigen::VectorXd::Zero(p);
 	const bool shift = !V && ell3 && ell3->size() == n;
 	if (!shift && !eta_var) return;
 	if (eta_var) eta_var->resize(n);
+	const bool shift_u = shift && u_delta && lay.J_total > 0 && lay.G > 1;
+	Eigen::VectorXd ru = Eigen::VectorXd::Zero(shift_u ? lay.J_total : 0);
 	std::optional<SelectedInverse> sel;
 	if (lay.J_total > 0 && lay.G > 1) sel.emplace(*h.sparse);
 	const auto R = h.llt_S.matrixL();
@@ -2058,8 +2078,19 @@ static void latent_beta_moments(const LatentHessian &h, const Eigen::VectorXd *e
 		const double v = zMz + cSc;
 		if (eta_var) (*eta_var)[i] = v;
 		if (shift) r.noalias() += ((*ell3)[i] * v) * c;
+		if (shift_u)
+			for (intptr_t g = 0; g < lay.G; g++)
+			{
+				const intptr_t q = lay.q[g], base = lay.offset[g] + (*lay.group_indices[g])[i] * q;
+				for (intptr_t t = 0; t < q; t++) ru[base + t] += (*ell3)[i] * v * lay.Z(g, i, t);
+			}
 	}
 	if (shift) delta = 0.5 * h.llt_S.solve(r);
+	if (shift_u)
+	{
+		*u_delta = h.sparse->solve(ru);
+		*u_delta = 0.5 * *u_delta - h.MiK * delta;
+	}
 }
 
 // The term to add to an objective that has the Laplace approximation of u
@@ -7106,6 +7137,11 @@ struct GridPointResult
 	// numerically verified against the brute-force six-pattern tensor
 	// sum on synthetic GLMMs to machine precision.
 	Eigen::VectorXd sla_delta;
+	// The same shift for the random effects û (u_mode), for the binomial,
+	// Poisson and negative binomial models with several random terms: the
+	// draws of TermPass::sample are centred on the mean of (β, u). Empty
+	// otherwise.
+	Eigen::VectorXd u_delta;
 
 	// Populated only for non-Gaussian PIRLS grid points; empty otherwise.
 	// Used by compute_grid_waic to sample u from its Laplace-approximate
@@ -8784,7 +8820,7 @@ static GridPointResult eval_pirls_grid_point(
 		Eigen::VectorXd ell3;
 		if (fam_gp.loglik_d3) ell3 = fam_gp.loglik_d3(ym, res.mu, eta_full_gp);
 		latent_beta_moments(lh, fam_gp.loglik_d3 ? &ell3 : nullptr, Xm, lay, n, p, gpr.vcov_beta, gpr.sla_delta,
-		                    no_draws ? &gpr.eta_var : nullptr);
+		                    no_draws ? &gpr.eta_var : nullptr, nullptr, no_draws ? &gpr.u_delta : nullptr);
 	}
 	else
 	{
@@ -10097,6 +10133,116 @@ static constexpr intptr_t LOO_DRAWS_BLOCK = 32;
 static constexpr double LOO_DRAWS_ESS_MIN = 200.0;
 static constexpr unsigned int LOO_DRAWS_SEED = 20261231u;
 
+// WAIC and LOO from weighted draws of the posterior (GroupPass::sample,
+// TermPass::sample).
+struct LooDraws
+{
+	std::vector<double> lp, lep, e1, e2;   // as in GroupPass::Rows, over θ too
+	std::vector<double> k;                 // the Pareto k of the ratios of each row
+	double threshold = 0;                  // the k above which the value is doubtful
+	double ess = 0;                        // effective sample size of the draws
+	intptr_t count = 0;                    // their number
+};
+
+// Weighted sums over draws, the weights relative to e^top, the largest of
+// them; per row: log Σ W E[p], Σ W E[ℓ], Σ W E[ℓ²].
+struct LooSums
+{
+	double top = -std::numeric_limits<double>::infinity();
+	std::vector<double> lep, e1, e2;
+	explicit LooSums(size_t rows) : lep(rows, -std::numeric_limits<double>::infinity()), e1(rows, 0.0), e2(rows, 0.0) {}
+	// Moves the reference to `t` if it is larger; the factor of a term
+	// whose log weight is t.
+	double factor(double t)
+	{
+		if (t <= top) return std::exp(t - top);
+		const double f = std::exp(top - t);
+		for (auto &v : e1) v *= f;
+		for (auto &v : e2) v *= f;
+		top = t;
+		return 1.0;
+	}
+	// A draw of log weight l.
+	void add(double l, const std::vector<double> &lep_s, const std::vector<double> &e1_s, const std::vector<double> &e2_s)
+	{
+		const double w = factor(l);
+		for (size_t i = 0; i < lep.size(); i++)
+		{
+			lep[i] = log_add_exp(lep[i], l + lep_s[i]);
+			e1[i] += w * e1_s[i];
+			e2[i] += w * e2_s[i];
+		}
+	}
+	void add(const LooSums &o)
+	{
+		if (o.top == -std::numeric_limits<double>::infinity()) return;
+		const double w = factor(o.top);
+		for (size_t i = 0; i < lep.size(); i++)
+		{
+			lep[i] = log_add_exp(lep[i], o.lep[i]);
+			e1[i] += w * o.e1[i];
+			e2[i] += w * o.e2[i];
+		}
+	}
+};
+
+// The values of every row from the draws: their log weights `lw` (−∞: a draw
+// that failed), their sums `all` and log p(y_i | the other rows of its level,
+// the draw), row by row, in `t_lp`. False if too few of the draws count, if
+// too many failed, or if a value is not finite.
+static bool loo_from_weighted_draws(const std::vector<double> &lw, const std::vector<double> &t_lp, const LooSums &all,
+                                    intptr_t n, int threads, LooDraws &out)
+{
+	const double inf = std::numeric_limits<double>::infinity();
+	const intptr_t S = (intptr_t) lw.size();
+	if (!std::isfinite(all.top)) return false;
+	double s1 = 0.0, s2 = 0.0;
+	intptr_t failed = 0;
+	for (double v : lw)
+	{
+		if (v == -inf) failed++;
+		const double w = std::exp(v - all.top);
+		s1 += w;
+		s2 += w * w;
+	}
+	out.ess = s1 * s1 / s2;
+	if ((double) failed > 0.01 * (double) S || out.ess < LOO_DRAWS_ESS_MIN) return false;
+	out.threshold = pareto_k_threshold(S);
+	const double log_sum = all.top + std::log(s1);
+	for (auto *v : {&out.lp, &out.lep, &out.e1, &out.e2, &out.k}) v->assign((size_t) n, 0.0);
+	std::vector<char> ok((size_t) n, 0);
+	for_each_index(threads, n, [&](intptr_t ii) {
+		const size_t i = (size_t) ii;
+		out.lep[i] = all.lep[i] - log_sum;
+		out.e1[i] = all.e1[i] / s1;
+		out.e2[i] = all.e2[i] / s1;
+		// The ratios of the posterior without row i, their tail smoothed
+		// (psis.hpp); elpd_i = log E[p(y_i | y_g₋ᵢ, β, θ)] under them.
+		const double *lp = t_lp.data() + i * (size_t) S;
+		std::vector<double> lr((size_t) S), exc((size_t) psis_tail_length(S));
+		std::vector<intptr_t> order((size_t) S);
+		double top = -inf, best = -inf, sr = 0.0, sp = 0.0;
+		for (intptr_t s = 0; s < S; s++)
+		{
+			lr[(size_t) s] = lw[(size_t) s] - lp[s];
+			top = std::max(top, lr[(size_t) s]);
+		}
+		for (auto &v : lr) v -= top;
+		out.k[i] = psis_smooth_tail(lr, order, exc, (intptr_t) exc.size());
+		for (intptr_t s = 0; s < S; s++)
+			if (lr[(size_t) s] > -inf) best = std::max(best, lr[(size_t) s] + lp[s]);
+		for (intptr_t s = 0; s < S; s++)
+		{
+			if (!(lr[(size_t) s] > -inf)) continue;
+			sr += std::exp(lr[(size_t) s]);
+			sp += std::exp(lr[(size_t) s] + lp[s] - best);
+		}
+		out.lp[i] = best + std::log(sp) - std::log(sr);
+		ok[i] = std::isfinite(out.lp[i]) && std::isfinite(out.lep[i]) && std::isfinite(out.e2[i]);
+	});
+	return std::find(ok.begin(), ok.end(), 0) == ok.end();
+}
+
 struct GroupPass
 {
 	const HyperRuleOutput &rule;
@@ -10639,18 +10785,10 @@ struct GroupPass
 		return interpolate(c);
 	}
 
-	// WAIC and LOO from weighted draws of (β, θ), for the models that have rows
-	// which the rule in β does not integrate well enough (see "Sensitive rows"
-	// in compute_grid_loo_without_draws).
-	struct Draws
-	{
-		std::vector<double> lp, lep, e1, e2;   // as in Rows, over θ too
-		std::vector<double> k;                 // the Pareto k of the ratios of each row
-		double threshold = 0;                  // the k above which the value is doubtful
-		double ess = 0;                        // effective sample size of the draws
-		intptr_t count = 0;                    // their number
-	};
-
+	// WAIC and LOO from weighted draws of (β, θ) (LooDraws), for the models that
+	// have rows which the rule in β does not integrate well enough (see
+	// "Sensitive rows" in compute_grid_loo_without_draws).
+	//
 	// The number of draws: LOO_DRAWS_MAX, less where the likelihood is long to
 	// evaluate; 0 (none) for the largest data sets, whose rows have too little
 	// weight for the rule to be off by much.
@@ -10680,7 +10818,7 @@ struct GroupPass
 	// The result does not depend on `threads`: the draws are made beforehand,
 	// and the sums taken in their order.
 	bool sample(const std::vector<intptr_t> &points, const std::vector<char> &apart, intptr_t count, int threads,
-	            Draws &out) const
+	            LooDraws &out) const
 	{
 		const double inf = std::numeric_limits<double>::infinity();
 		const intptr_t q = lay.q[0], J = lay.J[0];
@@ -10726,28 +10864,9 @@ struct GroupPass
 		if (family == "poisson")
 			for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = log_gamma(ym[i] + 1.0);
 
-		// Weighted sums over draws, the weights relative to e^top, the largest of
-		// them; per row: log Σ W E[p], Σ W E[ℓ], Σ W E[ℓ²].
-		struct Sums
-		{
-			double top = -std::numeric_limits<double>::infinity();
-			std::vector<double> lep, e1, e2;
-			explicit Sums(size_t rows) : lep(rows, -std::numeric_limits<double>::infinity()), e1(rows, 0.0), e2(rows, 0.0) {}
-			// Moves the reference to `t` if it is larger; the factor of a term
-			// whose log weight is t.
-			double factor(double t)
-			{
-				if (t <= top) return std::exp(t - top);
-				const double f = std::exp(top - t);
-				for (auto &v : e1) v *= f;
-				for (auto &v : e2) v *= f;
-				top = t;
-				return 1.0;
-			}
-		};
 		std::vector<double> lw((size_t) S, -inf);          // the log weight of each draw
 		std::vector<double> t_lp((size_t) (n * S), 0.0);   // log p(y_i | y_g₋ᵢ, β, θ), row by row
-		auto run_block = [&](const Block &bl, Sums &sums) {
+		auto run_block = [&](const Block &bl, LooSums &sums) {
 			const GridPointResult &r = rule.res[(size_t) bl.k];
 			const Eigen::LLT<Eigen::MatrixXd> llt_v(r.vcov_beta.reverse());
 			if (llt_v.info() != Eigen::Success) return;
@@ -10794,82 +10913,21 @@ struct GroupPass
 				const double l = bl.log_share + f - ref + log_det_a
 				                 + 0.5 * double(LOO_DRAWS_DF + p) * std::log1p(zs.squaredNorm() / double(LOO_DRAWS_DF));
 				lw[(size_t) s] = l;
-				const double w = sums.factor(l);
-				for (size_t i = 0; i < (size_t) n; i++)
-				{
-					sums.lep[i] = log_add_exp(sums.lep[i], l + lep[i]);
-					sums.e1[i] += w * e1[i];
-					sums.e2[i] += w * e2[i];
-				}
+				sums.add(l, lep, e1, e2);
 			}
 		};
-		Sums all((size_t) n);
+		LooSums all((size_t) n);
 		const intptr_t B = (intptr_t) blocks.size(), batch = 4 * std::max(threads, 1);
 		for (intptr_t b0 = 0; b0 < B; b0 += batch)
 		{
-			std::vector<Sums> part((size_t) std::min(batch, B - b0), Sums((size_t) n));
+			std::vector<LooSums> part((size_t) std::min(batch, B - b0), LooSums((size_t) n));
 			for_each_index(threads, (intptr_t) part.size(), [&](intptr_t b) {
 				run_block(blocks[(size_t) (b0 + b)], part[(size_t) b]);
 			});
-			for (const Sums &sm : part)
-			{
-				if (sm.top == -inf) continue;
-				const double w = all.factor(sm.top);
-				for (size_t i = 0; i < (size_t) n; i++)
-				{
-					all.lep[i] = log_add_exp(all.lep[i], sm.lep[i]);
-					all.e1[i] += w * sm.e1[i];
-					all.e2[i] += w * sm.e2[i];
-				}
-			}
+			for (const LooSums &sm : part) all.add(sm);
 		}
 
-		if (!std::isfinite(all.top)) return false;
-		double s1 = 0.0, s2 = 0.0;
-		intptr_t failed = 0;
-		for (double v : lw)
-		{
-			if (v == -inf) failed++;
-			const double w = std::exp(v - all.top);
-			s1 += w;
-			s2 += w * w;
-		}
-		out.ess = s1 * s1 / s2;
-		if ((double) failed > 0.01 * (double) S || out.ess < LOO_DRAWS_ESS_MIN) return false;
-		out.threshold = pareto_k_threshold(S);
-		const double log_sum = all.top + std::log(s1);
-		for (auto *v : {&out.lp, &out.lep, &out.e1, &out.e2, &out.k}) v->assign((size_t) n, 0.0);
-		std::vector<char> ok((size_t) n, 0);
-		for_each_index(threads, n, [&](intptr_t ii) {
-			const size_t i = (size_t) ii;
-			out.lep[i] = all.lep[i] - log_sum;
-			out.e1[i] = all.e1[i] / s1;
-			out.e2[i] = all.e2[i] / s1;
-			// The ratios of the posterior without row i, their tail smoothed
-			// (psis.hpp); elpd_i = log E[p(y_i | y_g₋ᵢ, β, θ)] under them.
-			const double *lp = t_lp.data() + i * (size_t) S;
-			std::vector<double> lr((size_t) S), exc((size_t) psis_tail_length(S));
-			std::vector<intptr_t> order((size_t) S);
-			double top = -inf, best = -inf, sr = 0.0, sp = 0.0;
-			for (intptr_t s = 0; s < S; s++)
-			{
-				lr[(size_t) s] = lw[(size_t) s] - lp[s];
-				top = std::max(top, lr[(size_t) s]);
-			}
-			for (auto &v : lr) v -= top;
-			out.k[i] = psis_smooth_tail(lr, order, exc, (intptr_t) exc.size());
-			for (intptr_t s = 0; s < S; s++)
-				if (lr[(size_t) s] > -inf) best = std::max(best, lr[(size_t) s] + lp[s]);
-			for (intptr_t s = 0; s < S; s++)
-			{
-				if (!(lr[(size_t) s] > -inf)) continue;
-				sr += std::exp(lr[(size_t) s]);
-				sp += std::exp(lr[(size_t) s] + lp[s] - best);
-			}
-			out.lp[i] = best + std::log(sp) - std::log(sr);
-			ok[i] = std::isfinite(out.lp[i]) && std::isfinite(out.lep[i]) && std::isfinite(out.e2[i]);
-		});
-		return std::find(ok.begin(), ok.end(), 0) == ok.end();
+		return loo_from_weighted_draws(lw, t_lp, all, n, threads, out);
 	}
 };
 
@@ -10909,11 +10967,21 @@ struct GroupPass
 // The points where c is computed (see TermPass::corrections), the largest x
 // (the matrices of TermPass are dense: m = 1,200 takes 0.3 s per point) and
 // the memory of the points computed at the same time.
-static constexpr intptr_t TERM_POINTS_FEW = 60;
-static constexpr intptr_t TERM_POINTS_MAX = 300;
-static constexpr double TERM_RMS_MAX = 0.05;
+static constexpr intptr_t TERM_POINTS_MAX = 1000;
 static constexpr intptr_t TERM_X_MAX = 1500;
 static constexpr double TERM_PASS_BYTES = 512.0 * 1024.0 * 1024.0;
+// The draws of TermPass::sample: the values they may keep (draws × rows), the
+// degrees of freedom of their t (this number plus the size of x), the
+// effective sample size per coefficient that the polynomial of
+// ratio_polynomial needs, and the variance of the log density of a row under
+// the posterior of the effects of its level from which the row is left out by
+// an integral of its own, in the levels of at most LOO_GROUP_EXACT rows (below,
+// the nodes of the whole level do: LOO-IC changes by 0.001 at most on six
+// models, 0.2 without any such integral).
+static constexpr double TERM_DRAWS_VALUES = 6.4e7;
+static constexpr intptr_t TERM_DRAWS_DF = 30;
+static constexpr double TERM_RATIO_ESS = 50.0;
+static constexpr double TERM_ROW_VARIANCE = 0.3;
 
 struct TermPass
 {
@@ -10933,6 +11001,7 @@ struct TermPass
 	FixedEffectPrior fp;
 	Eigen::MatrixXd Lam;          // precision of the prior of β, and Λμ
 	Eigen::VectorXd Lam_mu;
+	Eigen::MatrixXd scale;        // the coordinates of the points for the polynomials (see scale_coordinates)
 
 	TermPass(const HyperRuleOutput &rule_, const String &family_, const Eigen::Map<Matrix<double>> &Xm_,
 	         const Eigen::Map<ColVector<double>> &ym_, const GroupLayout &lay_, intptr_t n_, intptr_t p_, intptr_t n_chol_,
@@ -10961,6 +11030,7 @@ struct TermPass
 		lgy.assign((size_t) n, 0.0);
 		if (family == "poisson")
 			for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = log_gamma(ym[i] + 1.0);
+		scale = scale_coordinates();
 	}
 
 	static bool eligible(const GroupLayout &lay, const String &family, const PriorSpec *priors, const Array<String> *coef_names)
@@ -11054,6 +11124,11 @@ struct TermPass
 		// those of the other terms' levels in the order met.
 		std::vector<intptr_t> local((size_t) m, -1), cols;
 		for (intptr_t b = 0; b < p; b++) local[(size_t) b] = b;
+		intptr_t per_row = p;
+		for (intptr_t g = 0; g < lay.G; g++)
+			if (g != a) per_row += lay.q[g];
+		std::vector<intptr_t> at_col((size_t) per_row);
+		std::vector<double> at_val((size_t) per_row);
 		Eigen::VectorXd u(q), g_u(q), step(q), un(q);
 		Eigen::MatrixXd M(q, q);
 		std::vector<double> sc_at, info_at, av;
@@ -11129,18 +11204,31 @@ struct TermPass
 						}
 				}
 			const intptr_t ns = p + (intptr_t) cols.size();
-			// Row i of the design of x in these columns: v += f · a_i.
-			auto add_row = [&](intptr_t i, double f, Eigen::Ref<Eigen::VectorXd> v) {
-				for (intptr_t b = 0; b < p; b++) v[b] += f * Xm(i, b);
+			// Row i of the design of x in these columns, a_i: its entries, those of
+			// β and of one level of each other term. Every sum over the rows is
+			// made on them alone: a level of 130 rows can touch 200 columns, and a
+			// row 7 of them.
+			auto row_entries = [&](intptr_t i) {
+				intptr_t e = 0;
+				for (intptr_t b = 0; b < p; b++, e++) { at_col[(size_t) e] = b; at_val[(size_t) e] = Xm(i, b); }
 				for (intptr_t g = 0; g < lay.G; g++)
 				{
 					if (g == a) continue;
 					const intptr_t c0 = col0[(size_t) g] + (*lay.group_indices[g])[i] * lay.q[g];
-					for (intptr_t t = 0; t < lay.q[g]; t++) v[local[(size_t) (c0 + t)]] += f * lay.Z(g, i, t);
+					for (intptr_t t = 0; t < lay.q[g]; t++, e++)
+					{
+						at_col[(size_t) e] = local[(size_t) (c0 + t)];
+						at_val[(size_t) e] = lay.Z(g, i, t);
+					}
 				}
 			};
 			Eigen::MatrixXd Pl = Eigen::MatrixXd::Zero(ns, ns);
-			Eigen::VectorXd gl = Eigen::VectorXd::Zero(ns), ai(ns);
+			Eigen::VectorXd gl = Eigen::VectorXd::Zero(ns);
+			// Pl += w a_i a_i'.
+			auto add_square = [&](double w) {
+				for (size_t e2 = 0; e2 < at_col.size(); e2++)
+					for (size_t e1 = 0; e1 < at_col.size(); e1++) Pl(at_col[e1], at_col[e2]) += w * at_val[e1] * at_val[e2];
+			};
 			if (laplace)
 			{
 				// Σ_i w_i a_i a_i' − K'M⁻¹K, K = Σ_i w_i z_i a_i'.
@@ -11148,10 +11236,10 @@ struct TermPass
 				for (intptr_t i : rows)
 				{
 					const double wi = at.lik.info(ym[i], eta_at(i, u));
-					ai.setZero();
-					add_row(i, 1.0, ai);
-					Pl.noalias() += wi * ai * ai.transpose();
-					for (intptr_t t = 0; t < q; t++) K.row(t) += (wi * lay.Z(a, i, t)) * ai.transpose();
+					row_entries(i);
+					add_square(wi);
+					for (size_t e = 0; e < at_col.size(); e++)
+						for (intptr_t t = 0; t < q; t++) K(t, at_col[e]) += wi * lay.Z(a, i, t) * at_val[e];
 				}
 				Pl.noalias() -= K.transpose() * lm.solve(K);
 			}
@@ -11188,22 +11276,18 @@ struct TermPass
 				for (intptr_t r = 0; r < nr; r++)
 				{
 					const intptr_t i = rows[(size_t) r];
-					ai.setZero();
-					add_row(i, 1.0, ai);
+					row_entries(i);
 					double wbar = 0.0;
 					for (intptr_t c = 0; c < nc; c++)
 					{
 						wbar += av[(size_t) c] * info_at[(size_t) (r * nc + c)];
-						Sn.col(c).noalias() += sc_at[(size_t) (r * nc + c)] * ai;
+						for (size_t e = 0; e < at_col.size(); e++) Sn(at_col[e], c) += sc_at[(size_t) (r * nc + c)] * at_val[e];
 					}
-					Pl.noalias() += wbar * ai * ai.transpose();
+					add_square(wbar);
 				}
 				for (intptr_t c = 0; c < nc; c++) gl.noalias() += av[(size_t) c] * Sn.col(c);
-				for (intptr_t c = 0; c < nc; c++)
-				{
-					ai = Sn.col(c) - gl;
-					Pl.noalias() -= av[(size_t) c] * ai * ai.transpose();
-				}
+				for (intptr_t c = 0; c < nc; c++) Sn.col(c) = std::sqrt(av[(size_t) c]) * (Sn.col(c) - gl);
+				Pl.noalias() -= Sn * Sn.transpose();
 			}
 			F += value;
 			// Into x.
@@ -11219,21 +11303,29 @@ struct TermPass
 		return std::isfinite(F);
 	}
 
+	// x̂ and the modes of the levels of term a at the joint mode of point k.
+	bool joint_mode(intptr_t k, Eigen::VectorXd &x, Eigen::MatrixXd &modes) const
+	{
+		const GridPointResult &r = rule.res[(size_t) k];
+		if (r.beta.size() != p || r.u_mode.size() != lay.J_total) return false;
+		const intptr_t q = lay.q[a], J = lay.J[a];
+		x.resize(m);
+		x.head(p) = r.beta;
+		for (intptr_t g = 0; g < lay.G; g++)
+			if (g != a) x.segment(col0[(size_t) g], lay.J[g] * lay.q[g]) = r.u_mode.segment(lay.offset[g], lay.J[g] * lay.q[g]);
+		modes.resize(q, J);
+		for (intptr_t j = 0; j < J; j++) modes.col(j) = r.u_mode.segment(lay.offset[a] + j * q, q);
+		return true;
+	}
+
 	// c at point k (NaN if it cannot be computed).
 	double run(intptr_t k) const
 	{
 		const double nan = std::numeric_limits<double>::quiet_NaN();
-		const GridPointResult &r = rule.res[(size_t) k];
-		if (r.beta.size() != p || r.u_mode.size() != lay.J_total) return nan;
+		Eigen::VectorXd x;
+		Eigen::MatrixXd modes;
+		if (!joint_mode(k, x, modes)) return nan;
 		const At at(*this, rule.theta[(size_t) k]);
-		const intptr_t q = lay.q[a], J = lay.J[a];
-		// x̂ and the modes of the levels at the joint mode.
-		Eigen::VectorXd x(m);
-		x.head(p) = r.beta;
-		for (intptr_t g = 0; g < lay.G; g++)
-			if (g != a) x.segment(col0[(size_t) g], lay.J[g] * lay.q[g]) = r.u_mode.segment(lay.offset[g], lay.J[g] * lay.q[g]);
-		Eigen::MatrixXd modes(q, J);
-		for (intptr_t j = 0; j < J; j++) modes.col(j) = r.u_mode.segment(lay.offset[a] + j * q, q);
 		// The reference: F̃(x̂) − ½ log|S|.
 		double f_ref = 0.0, f = 0.0;
 		Eigen::MatrixXd S, P, Pn;
@@ -11283,13 +11375,63 @@ struct TermPass
 		return f - f_ref;
 	}
 
-	// The coordinates z of point k in the frame of the rule.
-	Eigen::VectorXd zcoord(const Eigen::PartialPivLU<Eigen::MatrixXd> &lu, intptr_t k) const
+	// The points, one per column, in the coordinates in which the corrections
+	// are polynomials: for each term the SDs of its effects and, for two of them,
+	// their covariance over the square root of the product of the SDs; then the
+	// dispersion parameter as it is in θ. Each has a mean of 0 and an SD of 1 over
+	// the points.
+	//
+	// Not θ itself: its coordinates are logs of SDs. Where an SD goes to 0 the
+	// corrections tend to a constant, and the points go to −∞ there; a polynomial
+	// fitted to the other points is wrong by several units, and gave 8 % of the
+	// posterior to SDs below 0.1 for 1.3 % in Stan (120 by 119 levels of 5 rows).
+	Eigen::MatrixXd scale_coordinates() const
 	{
-		return lu.solve(rule.theta[(size_t) k] - rule.theta_star);
+		const intptr_t K = (intptr_t) rule.theta.size(), d = rule.theta_star.size();
+		Eigen::MatrixXd out(d, K);
+		Eigen::VectorXd mean = Eigen::VectorXd::Zero(d), second = Eigen::VectorXd::Zero(d);
+		double total = 0.0;
+		for (intptr_t k = 0; k < K; k++)
+		{
+			const Eigen::VectorXd &th = rule.theta[(size_t) k];
+			intptr_t t = 0;
+			for (intptr_t g = 0; g < lay.G; g++)
+			{
+				const Eigen::MatrixXd D = cholesky_to_cov(unpack_cholesky(th.data() + chol0[(size_t) g], lay.q[g]));
+				const Eigen::VectorXd sd = D.diagonal().cwiseMax(0.0).cwiseSqrt();
+				for (intptr_t i = 0; i < lay.q[g]; i++)
+					for (intptr_t j = 0; j <= i; j++)
+						out(t++, k) = i == j ? sd[i] : sd[i] * sd[j] > 0.0 ? D(i, j) / std::sqrt(sd[i] * sd[j]) : 0.0;
+			}
+			for (; t < d; t++) out(t, k) = th[t];
+			const double wk = rule.w[(size_t) k];
+			if (!(wk > 0.0)) continue;
+			mean += wk * out.col(k);
+			second += wk * out.col(k).cwiseAbs2();
+			total += wk;
+		}
+		mean /= total;
+		const Eigen::VectorXd sd = (second / total - mean.cwiseAbs2()).cwiseMax(1e-20).cwiseSqrt();
+		for (intptr_t k = 0; k < K; k++) out.col(k) = (out.col(k) - mean).cwiseQuotient(sd);
+		return out;
 	}
 
-	// A polynomial in z fitted by least squares to c where it is finite (of
+	// 1, then v_i (degree 1 or 2), then v_i v_j, i ≤ j (degree 2).
+	static Eigen::VectorXd polynomial_terms(const Eigen::VectorXd &v, int degree)
+	{
+		const intptr_t d = v.size();
+		Eigen::VectorXd f(degree == 2 ? 1 + d + d * (d + 1) / 2 : degree == 1 ? 1 + d : 1);
+		f[0] = 1.0;
+		intptr_t t = 1;
+		if (degree >= 1)
+			for (intptr_t i = 0; i < d; i++) f[t++] = v[i];
+		if (degree == 2)
+			for (intptr_t i = 0; i < d; i++)
+				for (intptr_t j = i; j < d; j++) f[t++] = v[i] * v[j];
+		return f;
+	}
+
+	// A polynomial (in `scale`) fitted by least squares to c where it is finite (of
 	// degree 2 with enough points for its coefficients, else 1, else the
 	// mean), at every point. It may leave the range of the values it was
 	// fitted to by the width of that range at most (c keeps its trend in the
@@ -11299,7 +11441,6 @@ struct TermPass
 	std::vector<double> fitted(const std::vector<double> &c, double *rms = nullptr) const
 	{
 		const intptr_t K = (intptr_t) rule.w.size(), d = rule.theta_star.size();
-		const Eigen::PartialPivLU<Eigen::MatrixXd> lu(rule.T);
 		std::vector<intptr_t> known;
 		for (intptr_t k = 0; k < K; k++)
 			if (std::isfinite(c[(size_t) k])) known.push_back(k);
@@ -11307,18 +11448,7 @@ struct TermPass
 		const intptr_t n2 = 1 + d + d * (d + 1) / 2, n1 = 1 + d, nk = (intptr_t) known.size();
 		const int degree = nk >= n2 + 2 ? 2 : nk >= n1 + 1 ? 1 : 0;
 		const intptr_t nf = degree == 2 ? n2 : degree == 1 ? n1 : 1;
-		auto features = [&](intptr_t k) {
-			Eigen::VectorXd f(nf);
-			f[0] = 1.0;
-			if (degree == 0) return f;
-			const Eigen::VectorXd z = zcoord(lu, k);
-			intptr_t t = 1;
-			for (intptr_t i = 0; i < d; i++) f[t++] = z[i];
-			if (degree == 2)
-				for (intptr_t i = 0; i < d; i++)
-					for (intptr_t j = i; j < d; j++) f[t++] = z[i] * z[j];
-			return f;
-		};
+		auto features = [&](intptr_t k) { return polynomial_terms(scale.col(k), degree); };
 		Eigen::MatrixXd Fm(nk, nf);
 		Eigen::VectorXd v(nk);
 		double lo = HUGE_VAL, hi = -HUGE_VAL;
@@ -11347,16 +11477,16 @@ struct TermPass
 	// c at every point of the rule (empty if it cannot be computed). c varies
 	// by several units over the points (it moves the posterior of an SD by up
 	// to a posterior SD), so that the points which carry the weight after the
-	// correction are not those which carry it before; it is also smooth, close
-	// to a polynomial of degree 2 in z where the posterior of θ is narrow. So:
-	// run() at the points of largest weight, enough to fit the polynomial of
-	// fitted(); then at the points of largest weight once it is multiplied by
-	// e^c (c from the polynomial where it is not computed yet), among those
-	// that carry 99.9 % of it, up to 4 points per coefficient of the
-	// polynomial (TERM_POINTS_FEW at least); and, if the polynomial is more
-	// than TERM_RMS_MAX off at the computed points (a wide posterior), up to
-	// TERM_POINTS_MAX points. The other points take the value of the
-	// polynomial fitted to all the computed ones.
+	// correction are not those which carry it before. So: run() at the points
+	// of largest weight, enough to fit the polynomial of fitted(); then, twice,
+	// at the points that carry 99.9 % of the weight once it is multiplied by e^c
+	// (c from the polynomial where it is not computed yet), at most
+	// TERM_POINTS_MAX points in all. The others take the value of the polynomial
+	// fitted to the computed ones.
+	//
+	// Until 2026-12-31 c was computed at 60 points if the polynomial, then in the
+	// logs of the SDs, was close to the values of these points, which does not
+	// say that it is at the others (see scale_coordinates).
 	//
 	// The points are independent: `threads` at a time.
 	std::vector<double> corrections(int threads, Report *report = nullptr) const
@@ -11398,7 +11528,7 @@ struct TermPass
 		std::vector<double> fit = fitted(c, &rms);
 		if (fit.empty()) return {};
 		// The points that carry the weight after the correction.
-		for (intptr_t n_max : {std::clamp<intptr_t>(4 * n_coef, TERM_POINTS_FEW, TERM_POINTS_MAX), TERM_POINTS_MAX})
+		for (int pass = 0; pass < 2; pass++)
 		{
 			std::vector<double> lw2 = logw;
 			double top = -HUGE_VAL, total = 0.0;
@@ -11412,7 +11542,7 @@ struct TermPass
 			double covered = 0.0;
 			for (intptr_t k : ordered(lw2))
 			{
-				if (covered >= 0.999 * total || n_tried + (intptr_t) more.size() >= n_max) break;
+				if (covered >= 0.999 * total || n_tried + (intptr_t) more.size() >= TERM_POINTS_MAX) break;
 				covered += std::exp(lw2[(size_t) k] - top);
 				if (!tried[(size_t) k]) more.push_back(k);
 			}
@@ -11420,7 +11550,6 @@ struct TermPass
 			compute(more);
 			fit = fitted(c, &rms);
 			if (fit.empty()) return {};
-			if (rms <= TERM_RMS_MAX) break;
 		}
 		if (report) report->rms = rms;
 		for (intptr_t k = 0; k < K; k++)
@@ -11437,21 +11566,312 @@ struct TermPass
 		const double bytes = 6.0 * 8.0 * double(m) * double(m);
 		return (int) std::clamp<double>(std::floor(TERM_PASS_BYTES / bytes), 1.0, (double) std::max(threads, 1));
 	}
+
+	// The number of draws of sample() (as GroupPass::draw_count, with more
+	// values allowed: the normal approximation that takes over where there are
+	// no draws is less accurate than the rule of GroupPass); 0: none.
+	intptr_t draw_count() const
+	{
+		const double nodes = std::pow((double) group_gh_nodes(lay.q[a], false), (double) lay.q[a]);
+		const double most = std::min(LOO_DRAWS_WORK / nodes, TERM_DRAWS_VALUES);
+		if ((double) n * (double) LOO_DRAWS_MIN > TERM_DRAWS_VALUES) return 0;
+		return (intptr_t) std::clamp(most / (double) n, (double) LOO_DRAWS_MIN, (double) LOO_DRAWS_MAX);
+	}
+
+	// What the draws say of the points: for each, the number of its draws and
+	// the mean of their ratios ρ (see sample()).
+	struct PointRatios
+	{
+		std::vector<double> mean;
+		std::vector<intptr_t> count;
+	};
+
+	// WAIC and LOO from about `count` weighted draws of (x, θ), the effects of
+	// term a integrated over by GroupIntegrator for each of them. θ is one of
+	// `points`, each with a number of draws in proportion to its weight `w` (two
+	// at least), and x = m_k + A_k z, with
+	//
+	//   m_k = x̂ + δ, the mode of x at θ_k and the simplified-Laplace shift of its
+	//         mean (sla_delta, u_delta),
+	//   A_k A_k' = P(m_k)⁻¹, P = −∇²F (see eval),
+	//
+	// and z from a multivariate t, in antithetic pairs. The weight of a draw is
+	// the posterior over the density it comes from, up to a constant:
+	//
+	//   w_k / n_k × ρ,   ρ = e^{−c_k} p(y, x | θ_k) / p̃(y | θ_k) × |A_k| / t(z),
+	//
+	// with c_k the corrections of corrections() that the weights w contain. The
+	// mean of ρ at θ_k is the factor by which the Laplace approximation of the
+	// integral over x is still off there (`ratios`).
+	//
+	// The centre matters in many dimensions: with 300 speakers, 9 % of the draws
+	// count around the mode of F, 62 % around the mean. So do the tails: with
+	// few degrees of freedom, the lengths of the draws of a t vary too much in
+	// 300 dimensions; hence m + TERM_DRAWS_DF.
+	//
+	// What the normal approximation of η_i and its cavity got wrong (the values
+	// before, still used where there are no draws): centred on the joint mode
+	// of (β, u), which is closer to 0 than the mean, they made the rows that
+	// the model predicts well look harder to predict, and, too narrow, those
+	// that it predicts badly look easier. The two errors cancel in part: LOO-IC
+	// was 2 too low with 8 predictors and 144 rows, 6 to 8 too high with 2,500
+	// to 3,000 rows and 16 too high on the schwa corpus (7,787 rows). Centred on
+	// the mean alone, the cavity is worse. With the draws, on 24 sets, the error is
+	// 0.3 on average and 1.6 at most, in a Poisson model where two terms both have
+	// 5 rows per level (test_loo_several.phon has eight of these sets).
+	//
+	// `apart`: the rows left out by an integral of their own in the large
+	// levels (see GroupPass). False as for GroupPass::sample. The result does
+	// not depend on `threads`.
+	bool sample(const std::vector<intptr_t> &points, const std::vector<double> &w, const std::vector<double> &c,
+	            const std::vector<char> &apart, intptr_t count, int threads, LooDraws &out, PointRatios *ratios) const
+	{
+		const double inf = std::numeric_limits<double>::infinity();
+		const intptr_t q = lay.q[a], J = lay.J[a], n_pts = (intptr_t) points.size();
+		const double df = double(m + TERM_DRAWS_DF);
+		// log of (1 + |z|²/ν)^{−(ν+m)/2} / ((2π)^{m/2} t_ν(z)).
+		const double log_t = log_gamma(0.5 * df) + 0.5 * double(m) * std::log(0.5 * df) - log_gamma(0.5 * (df + double(m)));
+		double total = 0.0;
+		for (intptr_t k : points) total += w[(size_t) k];
+		if (!(total > 0.0) || count <= 0) return false;
+
+		// The draws, in blocks of one point: the work of a thread.
+		struct Block { intptr_t j, first, pairs; double log_share; };   // j: index in `points`
+		std::vector<Block> blocks;
+		std::vector<intptr_t> block0;   // the first block of each point
+		intptr_t S = 0;
+		for (intptr_t j = 0; j < n_pts; j++)
+		{
+			const double share = w[(size_t) points[(size_t) j]] / total;
+			const intptr_t pairs = std::max<intptr_t>(1, (intptr_t) std::llround(0.5 * (double) count * share));
+			block0.push_back((intptr_t) blocks.size());
+			for (intptr_t b = 0; b < pairs; b += LOO_DRAWS_BLOCK)
+			{
+				const intptr_t np = std::min(LOO_DRAWS_BLOCK, pairs - b);
+				blocks.push_back({j, S, np, std::log(share / (2.0 * (double) pairs))});
+				S += 2 * np;
+			}
+		}
+		block0.push_back((intptr_t) blocks.size());
+		out.count = S;
+		Eigen::MatrixXd z(m, S / 2);
+		{
+			NormalStream normal(LOO_DRAWS_SEED);
+			for (intptr_t s = 0; s < S / 2; s++)
+			{
+				for (intptr_t j = 0; j < m; j++) z(j, s) = normal();
+				double chi2 = 0.0;
+				for (intptr_t j = 0; j < m + TERM_DRAWS_DF; j++) { const double v = normal(); chi2 += v * v; }
+				z.col(s) *= std::sqrt(df / chi2);
+			}
+		}
+
+		// Where the draws of a point come from.
+		struct Centre
+		{
+			bool ok = false;
+			Eigen::VectorXd x;                // m_k
+			Eigen::MatrixXd modes;            // those of the levels of term a at m_k
+			Eigen::LLT<Eigen::MatrixXd> P;
+			double ref = 0.0;                 // log p̃(y | θ_k) + c_k − log |A_k|, as F is normalised
+		};
+		auto centre = [&](intptr_t k, Centre &ce) {
+			const GridPointResult &r = rule.res[(size_t) k];
+			if (r.sla_delta.size() != p || r.u_delta.size() != lay.J_total || !std::isfinite(c[(size_t) k])) return;
+			const At at(*this, rule.theta[(size_t) k]);
+			Eigen::VectorXd x;
+			double f = 0.0;
+			if (!joint_mode(k, x, ce.modes)) return;
+			{
+				Eigen::MatrixXd S0;
+				if (!eval(at, x, ce.modes, true, f, nullptr, S0)) return;
+				ce.P.compute(S0);
+				if (ce.P.info() != Eigen::Success) return;
+				ce.ref = f + c[(size_t) k] - log_det_half(ce.P);
+			}
+			x.head(p) += r.sla_delta;
+			for (intptr_t g = 0; g < lay.G; g++)
+				if (g != a) x.segment(col0[(size_t) g], lay.J[g] * lay.q[g]) += r.u_delta.segment(lay.offset[g], lay.J[g] * lay.q[g]);
+			ce.x = x;
+			Eigen::VectorXd grad;
+			Eigen::MatrixXd P;
+			if (!x.allFinite() || !eval(at, x, ce.modes, false, f, &grad, P)) return;
+			ce.P.compute(P);
+			if (ce.P.info() != Eigen::Success) return;
+			ce.ref += log_det_half(ce.P);
+			ce.ok = std::isfinite(ce.ref);
+		};
+
+		std::vector<double> lw((size_t) S, -inf);          // the log weight of each draw
+		std::vector<double> t_lp((size_t) (n * S), 0.0);   // log p(y_i | the rest of its level of term a, x, θ), row by row
+		const GroupLayout one = lay.only(a);
+		const intptr_t n_chol_a = n_chol_params(q);
+		auto run_block = [&](const Block &bl, const Centre &ce, LooSums &sums) {
+			if (!ce.ok) return;
+			const Eigen::VectorXd &th = rule.theta[(size_t) points[(size_t) bl.j]];
+			std::vector<Eigen::MatrixXd> D_inv((size_t) lay.G);
+			for (intptr_t g = 0; g < lay.G; g++)
+				if (g != a) D_inv[(size_t) g] = cholesky_to_precision(unpack_cholesky(th.data() + chol0[(size_t) g], lay.q[g]));
+			// θ for term a alone: its Cholesky parameters, then the dispersion.
+			Eigen::VectorXd th_a(n_chol_a + th.size() - n_chol);
+			th_a << th.segment(chol0[(size_t) a], n_chol_a), th.tail(th.size() - n_chol);
+			const GroupIntegrator gi(one, ym, n, th_a, family, n_chol_a, nullptr, nullptr, &lgy);
+			std::vector<double> is, mom, lep((size_t) n), e1((size_t) n), e2((size_t) n);
+			Eigen::VectorXd mode, eta0;
+			for (intptr_t s = bl.first; s < bl.first + 2 * bl.pairs; s++)
+			{
+				const Eigen::VectorXd zs = (s % 2 == 0 ? 1.0 : -1.0) * z.col(s / 2);
+				const Eigen::VectorXd x = ce.x + ce.P.matrixU().solve(zs);
+				double f = -fp.nll(x.head(p));
+				eta0.noalias() = Xm * x.head(p);
+				if (off_ptr) eta0 += *off_ptr;
+				for (intptr_t g = 0; g < lay.G; g++)
+				{
+					if (g == a) continue;
+					const auto &idx = *lay.group_indices[g];
+					const intptr_t qg = lay.q[g], c0 = col0[(size_t) g];
+					for (intptr_t j = 0; j < lay.J[g]; j++)
+						f -= 0.5 * x.segment(c0 + j * qg, qg).dot(D_inv[(size_t) g] * x.segment(c0 + j * qg, qg));
+					for (intptr_t i = 0; i < n; i++)
+						for (intptr_t t = 0; t < qg; t++) eta0[i] += lay.Z(g, i, t) * x[c0 + idx[i] * qg + t];
+				}
+				for (intptr_t j = 0; j < J && std::isfinite(f); j++)
+				{
+					const auto &in = members[(size_t) j];
+					const double full = gi.log_integral(in, -1, eta0, ce.modes.col(j), false, nullptr, nullptr, &is, &mode, &mom);
+					f += full;
+					if (!std::isfinite(full)) break;
+					for (size_t b = 0; b < in.size(); b++)
+					{
+						const size_t i = (size_t) in[b];
+						const double variance = mom[3 * b + 2] - mom[3 * b + 1] * mom[3 * b + 1];
+						const bool alone = apart[i] || ((intptr_t) in.size() <= LOO_GROUP_EXACT && !(variance < TERM_ROW_VARIANCE));
+						const double without = alone ? gi.log_integral(in, in[b], eta0, mode, false) : is[b];
+						t_lp[i * (size_t) S + (size_t) s] = full - without;
+						lep[i] = mom[3 * b] >= 0.0 ? std::log(mom[3 * b]) : mom[3 * b];   // see log_integral
+						e1[i] = mom[3 * b + 1];
+						e2[i] = mom[3 * b + 2];
+						if (!std::isfinite(without) || !std::isfinite(lep[i]) || !std::isfinite(e2[i])) f = -inf;
+					}
+				}
+				if (!std::isfinite(f)) continue;
+				lw[(size_t) s] = bl.log_share + f - ce.ref + log_t + 0.5 * (df + double(m)) * std::log1p(zs.squaredNorm() / df);
+				sums.add(lw[(size_t) s], lep, e1, e2);
+			}
+		};
+
+		// The points by batches whose matrices fit in TERM_PASS_BYTES, and their
+		// blocks a few per thread at a time.
+		LooSums all((size_t) n);
+		const intptr_t held = (intptr_t) std::clamp(std::floor(TERM_PASS_BYTES / (8.0 * double(m) * double(m))), 1.0, double(n_pts));
+		const intptr_t batch = 4 * std::max(threads, 1);
+		for (intptr_t p0 = 0; p0 < n_pts; p0 += held)
+		{
+			const intptr_t p1 = std::min(n_pts, p0 + held);
+			std::vector<Centre> centres((size_t) (p1 - p0));
+			for_each_index(lanes(threads), p1 - p0, [&](intptr_t j) { centre(points[(size_t) (p0 + j)], centres[(size_t) j]); });
+			for (intptr_t b0 = block0[(size_t) p0]; b0 < block0[(size_t) p1]; b0 += batch)
+			{
+				std::vector<LooSums> part((size_t) std::min(batch, block0[(size_t) p1] - b0), LooSums((size_t) n));
+				for_each_index(threads, (intptr_t) part.size(), [&](intptr_t b) {
+					const Block &bl = blocks[(size_t) (b0 + b)];
+					run_block(bl, centres[(size_t) (bl.j - p0)], part[(size_t) b]);
+				});
+				for (const LooSums &sm : part) all.add(sm);
+			}
+		}
+		if (ratios)
+		{
+			ratios->mean.assign(rule.w.size(), 0.0);
+			ratios->count.assign(rule.w.size(), 0);
+			for (const Block &bl : blocks)
+			{
+				const size_t k = (size_t) points[(size_t) bl.j];
+				for (intptr_t s = bl.first; s < bl.first + 2 * bl.pairs; s++) ratios->mean[k] += std::exp(lw[(size_t) s] - bl.log_share);
+				ratios->count[k] += 2 * bl.pairs;
+			}
+			for (size_t k = 0; k < ratios->mean.size(); k++)
+				if (ratios->count[k] > 0) ratios->mean[k] /= (double) ratios->count[k];
+		}
+		return loo_from_weighted_draws(lw, t_lp, all, n, threads, out);
+	}
+
+	// log E[ρ | θ_k] at every point of the rule (see sample()), smoothed: each
+	// point has a few draws only. e^f is fitted to the means of ρ, f a
+	// polynomial in `scale` of degree 2 (1, or a constant, if the draws are worth less than
+	// TERM_RATIO_ESS per coefficient), by maximising the likelihood of a gamma
+	// variable: its variance is proportional to the square of its mean, as
+	// that of ρ. f stays within the range of its values at the points that have
+	// draws. Empty if it cannot be fitted.
+	std::vector<double> ratio_polynomial(const PointRatios &ratios, double ess) const
+	{
+		const intptr_t K = (intptr_t) rule.w.size(), d = rule.theta_star.size();
+		std::vector<intptr_t> known;
+		for (intptr_t k = 0; k < K; k++)
+			if (ratios.count[(size_t) k] > 0 && ratios.mean[(size_t) k] > 0.0) known.push_back(k);
+		const intptr_t n2 = 1 + d + d * (d + 1) / 2, n1 = 1 + d, nk = (intptr_t) known.size();
+		const int degree = nk >= 2 * n2 && ess >= TERM_RATIO_ESS * double(n2) ? 2 : nk >= 2 * n1 && ess >= TERM_RATIO_ESS * double(n1) ? 1 : 0;
+		if (known.empty()) return {};
+		Eigen::MatrixXd A(nk, degree == 2 ? n2 : degree == 1 ? n1 : 1);
+		Eigen::VectorXd r(nk), v(nk);
+		for (intptr_t j = 0; j < nk; j++)
+		{
+			const size_t k = (size_t) known[(size_t) j];
+			A.row(j) = polynomial_terms(scale.col((intptr_t) k), degree).transpose();
+			r[j] = ratios.mean[k];
+			v[j] = (double) ratios.count[k];
+		}
+		// The minimum of Σ_j v_j (r_j e^{−f_j} + f_j), convex in the coefficients.
+		Eigen::VectorXd coef = Eigen::VectorXd::Zero(A.cols());
+		coef[0] = std::log(r.dot(v) / v.sum());
+		auto value = [&](const Eigen::VectorXd &b) {
+			const Eigen::VectorXd f = A * b;
+			return (v.array() * (r.array() * (-f.array()).exp() + f.array())).sum();
+		};
+		double cur = value(coef);
+		for (int it = 0; it < 100; it++)
+		{
+			const Eigen::VectorXd e = (r.array() * (-(A * coef).array()).exp()).matrix();
+			const Eigen::VectorXd grad = A.transpose() * (v.array() * (1.0 - e.array())).matrix();
+			const Eigen::MatrixXd H = A.transpose() * (v.array() * e.array()).matrix().asDiagonal() * A;
+			const Eigen::VectorXd step = H.ldlt().solve(grad);
+			if (!step.allFinite()) return {};
+			if (grad.dot(step) < 1e-10 * v.sum()) break;
+			double t = 1.0, next = value(coef - step);
+			for (int h = 0; h < 40 && !(next <= cur); h++) { t *= 0.5; next = value(coef - t * step); }
+			if (!(next <= cur)) break;
+			coef -= t * step;
+			cur = next;
+		}
+		if (!coef.allFinite()) return {};
+		const Eigen::VectorXd at_known = A * coef;
+		std::vector<double> out((size_t) K);
+		for (intptr_t k = 0; k < K; k++)
+			out[(size_t) k] = std::clamp(polynomial_terms(scale.col(k), degree).dot(coef), at_known.minCoeff(), at_known.maxCoeff());
+		return out;
+	}
+
+	// ½ log |M| from its factor.
+	static double log_det_half(const Eigen::LLT<Eigen::MatrixXd> &llt)
+	{
+		return llt.matrixLLT().diagonal().array().log().sum();
+	}
 };
 
 // c at every point of the rule from TermPass (empty: none), for the term
 // whose correction is the largest at the point of largest weight, among those
 // that leave an x of TERM_X_MAX values at most (the matrices of TermPass are
-// dense). `term`: the term chosen (−1: none); `at_mode`: the correction of
+// dense). `used`: the TermPass of that term (null: none); `at_mode`: the correction of
 // each term there (NaN: not computed).
 static std::vector<double> term_pass_corrections(const HyperRuleOutput &rule, const String &family,
                                                  const Eigen::Map<Matrix<double>> &Xm, const Eigen::Map<ColVector<double>> &ym,
                                                  const GroupLayout &lay, intptr_t n, intptr_t p, intptr_t n_chol,
                                                  const PriorSpec &priors, const Array<String> &coef_names,
-                                                 const Eigen::VectorXd *off_ptr, int threads, intptr_t &term,
+                                                 const Eigen::VectorXd *off_ptr, int threads, std::unique_ptr<TermPass> &used,
                                                  std::vector<double> &at_mode, TermPass::Report &report)
 {
-	term = -1;
+	intptr_t term = -1;
+	used.reset();
 	at_mode.assign((size_t) lay.G, std::numeric_limits<double>::quiet_NaN());
 	const intptr_t K = (intptr_t) rule.w.size();
 	intptr_t kmax = -1;
@@ -11474,8 +11894,75 @@ static std::vector<double> term_pass_corrections(const HyperRuleOutput &rule, co
 		if (std::isfinite(at_mode[(size_t) g]) && (term < 0 || std::abs(at_mode[(size_t) g]) > std::abs(at_mode[(size_t) term])))
 			term = g;
 	if (term < 0) return {};
-	const TermPass &tp = *passes[(size_t) term];
-	return tp.corrections(tp.lanes(threads), &report);
+	used = std::move(passes[(size_t) term]);
+	return used->corrections(used->lanes(threads), &report);
+}
+
+// WAIC and LOO from the values of every row (the log of its predictive density,
+// its p_waic and its elpd_loo), and the Pareto k if they come from `draws`.
+static void write_loo_rows(Model &model, const std::vector<double> &lppd_i, const std::vector<double> &pw_i,
+                           const std::vector<double> &loo_i, const LooDraws *draws)
+{
+	const intptr_t n = (intptr_t) lppd_i.size();
+	// Totals and standard errors, as compute_waic_from_loglik and
+	// compute_loo_from_loglik.
+	double lppd = 0, pw = 0, elpd_loo = 0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		lppd += lppd_i[(size_t) i];
+		pw += pw_i[(size_t) i];
+		elpd_loo += loo_i[(size_t) i];
+	}
+	auto sd_n = [&](auto f) {
+		double mean = 0;
+		for (intptr_t i = 0; i < n; i++) mean += f(i);
+		mean /= (double) n;
+		double var = 0;
+		for (intptr_t i = 0; i < n; i++) { const double d = f(i) - mean; var += d * d; }
+		return std::sqrt((double) n * var / (double) (n - 1));
+	};
+	model.waic = -2.0 * (lppd - pw);
+	model.p_waic = pw;
+	model.lppd = lppd;
+	model.se_waic = sd_n([&](intptr_t i) { return 2.0 * (lppd_i[(size_t) i] - pw_i[(size_t) i]); });
+	model.loo_ic = -2.0 * elpd_loo;
+	model.p_loo = lppd - elpd_loo;
+	model.se_loo = 2.0 * sd_n([&](intptr_t i) { return loo_i[(size_t) i]; });
+	model.elpd_i.resize(n);
+	model.p_waic_i.resize(n);
+	model.elpd_loo_i.resize(n);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		model.elpd_i[i] = lppd_i[(size_t) i] - pw_i[(size_t) i];
+		model.p_waic_i[i] = pw_i[(size_t) i];
+		model.elpd_loo_i[i] = loo_i[(size_t) i];
+	}
+	// The Pareto k of the draws; without draws, none.
+	model.pareto_k = Array<double>();
+	model.pareto_k_threshold = std::numeric_limits<double>::quiet_NaN();
+	if (draws)
+	{
+		model.pareto_k.resize(n);
+		for (intptr_t i = 0; i < n; i++) model.pareto_k[i] = draws->k[(size_t) i];
+		model.pareto_k_threshold = draws->threshold;
+	}
+}
+
+// The same from draws: no observation flagged.
+static void write_loo_draws(Model &model, const LooDraws &draws)
+{
+	const size_t n = draws.lp.size();
+	std::vector<double> pw(n);
+	for (size_t i = 0; i < n; i++) pw[i] = std::max(draws.e2[i] - draws.e1[i] * draws.e1[i], 0.0);
+	model.loo_flagged = Array<double>();
+	write_loo_rows(model, draws.lep, pw, draws.lp, &draws);
+	static const bool diag = []() {
+		const char *e = std::getenv("PHON_DIAG_LOO");
+		return e && e[0] && e[0] != '0';
+	}();
+	for (size_t i = 0; diag && i < n; i++)
+		std::fprintf(stderr, "PHON_DIAG_LOO %ld elpd_loo %.6f lppd %.6f p_waic %.6f k %.3f\n", (long) i + 1, draws.lp[i],
+		             draws.lep[i], pw[i], draws.k[i]);
 }
 
 // Fills WAIC, LOO and their diagnostics from the points of the rule (see
@@ -11839,7 +12326,7 @@ static bool compute_grid_loo_without_draws(
 	// of the rule for the insensitive rows are off by a little in the other
 	// direction, and mixing the two left up to 0.9. Below the threshold the two
 	// differ by less than 0.05.
-	std::optional<GroupPass::Draws> draws;
+	std::optional<LooDraws> draws;
 	if (gp && *std::max_element(spread_i.begin(), spread_i.end()) > LOO_SPREAD_DRAWS && gp->draw_count() > 0)
 	{
 		std::vector<intptr_t> points;
@@ -11884,48 +12371,7 @@ static bool compute_grid_loo_without_draws(
 			             share_i[(size_t) i], ess_i[(size_t) i], acc_dist[(size_t) i] / sum_w, (int) corrected[(size_t) i], spread_i[(size_t) i], draws ? draws->k[(size_t) i] : 0.0);
 	}
 
-	// Totals and standard errors, as compute_waic_from_loglik and
-	// compute_loo_from_loglik.
-	double lppd = 0, pw = 0, elpd_loo = 0;
-	for (intptr_t i = 0; i < n; i++)
-	{
-		lppd += lppd_i[(size_t) i];
-		pw += pw_i[(size_t) i];
-		elpd_loo += loo_i[(size_t) i];
-	}
-	auto sd_n = [&](auto f) {
-		double mean = 0;
-		for (intptr_t i = 0; i < n; i++) mean += f(i);
-		mean /= (double) n;
-		double var = 0;
-		for (intptr_t i = 0; i < n; i++) { const double d = f(i) - mean; var += d * d; }
-		return std::sqrt((double) n * var / (double) (n - 1));
-	};
-	model.waic = -2.0 * (lppd - pw);
-	model.p_waic = pw;
-	model.lppd = lppd;
-	model.se_waic = sd_n([&](intptr_t i) { return 2.0 * (lppd_i[(size_t) i] - pw_i[(size_t) i]); });
-	model.loo_ic = -2.0 * elpd_loo;
-	model.p_loo = lppd - elpd_loo;
-	model.se_loo = 2.0 * sd_n([&](intptr_t i) { return loo_i[(size_t) i]; });
-	model.elpd_i.resize(n);
-	model.p_waic_i.resize(n);
-	model.elpd_loo_i.resize(n);
-	for (intptr_t i = 0; i < n; i++)
-	{
-		model.elpd_i[i] = lppd_i[(size_t) i] - pw_i[(size_t) i];
-		model.p_waic_i[i] = pw_i[(size_t) i];
-		model.elpd_loo_i[i] = loo_i[(size_t) i];
-	}
-	// The Pareto k of the draws; without draws, none.
-	model.pareto_k = Array<double>();
-	model.pareto_k_threshold = std::numeric_limits<double>::quiet_NaN();
-	if (draws)
-	{
-		model.pareto_k.resize(n);
-		for (intptr_t i = 0; i < n; i++) model.pareto_k[i] = draws->k[(size_t) i];
-		model.pareto_k_threshold = draws->threshold;
-	}
+	write_loo_rows(model, lppd_i, pw_i, loo_i, draws ? &*draws : nullptr);
 	return true;
 }
 
@@ -13581,6 +14027,90 @@ static double reweight_rule(HyperRuleOutput &rule, const std::vector<double> &c)
 	return out;
 }
 
+// The weighted draws of a model with several random terms (TermPass::sample),
+// after its correction `c` is in the weights of the rule: WAIC and LOO in
+// `draws` (empty if they cannot be used), and the weights of the rule
+// multiplied by the factor that the draws give (ratio_polynomial). Returns the
+// log of the mean of this factor, what the log marginal likelihood gains (NaN:
+// nothing changed), and in `error` its Monte Carlo standard error.
+//
+// With two terms of few rows per level, or many levels, the Laplace
+// approximation of the integral over the effects of the other terms puts the
+// SDs too low: on 300 speakers and 500 words (3,000 binary rows) the posterior
+// mean of the SD of the speakers was 0.899 for 0.924 in Stan, and is 0.924 now;
+// on 120 by 119 levels of 5 rows each, 0.69 for 0.82, and 0.79 now.
+static double term_pass_draws(HyperRuleOutput &rule, const TermPass &tp, const std::vector<double> &c,
+                              const GroupLayout &lay, intptr_t n_chol, int threads,
+                              const std::function<GridPointResult(intptr_t)> &refill, std::optional<LooDraws> &draws,
+                              double &error)
+{
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	const auto t0 = std::chrono::steady_clock::now();
+	const intptr_t count = tp.draw_count(), K = (intptr_t) rule.w.size(), n = tp.n;
+	if (count == 0) return nan;
+	// The weights that the rule will have in the end, and the points that carry
+	// 99.9 % of them.
+	const std::vector<double> before = rule.w;
+	calibrate_rule_weights(rule, lay, n_chol);
+	const std::vector<double> w = rule.w;
+	rule.w = before;
+	std::vector<intptr_t> order, points;
+	double total = 0.0, covered = 0.0;
+	for (intptr_t k = 0; k < K; k++)
+		if (w[(size_t) k] > 0.0) { order.push_back(k); total += w[(size_t) k]; }
+	if (order.empty()) return nan;
+	std::stable_sort(order.begin(), order.end(), [&](intptr_t x, intptr_t y) { return w[(size_t) x] > w[(size_t) y]; });
+	for (intptr_t k : order)
+	{
+		if (covered >= 0.999 * total) break;
+		points.push_back(k);
+		covered += w[(size_t) k];
+	}
+	std::sort(points.begin(), points.end());
+	// The rows more than LOO_DIST_MAX standard deviations from their cavity at
+	// the point of largest weight.
+	std::vector<char> apart((size_t) n, 0);
+	{
+		GridPointResult again;
+		const GridPointResult *r = &rule.res[(size_t) order[0]];
+		if (r->eta_var.size() != n || r->eta_mean.size() != n || r->site_w.size() != n)
+		{
+			again = refill(order[0]);
+			r = &again;
+		}
+		if (r->eta_var.size() == n && r->eta_mean.size() == n && r->site_w.size() == n)
+		{
+			const EtaLoglik lik = EtaLoglik::at(tp.family, rule.theta[(size_t) order[0]], n_chol);
+			for (intptr_t i = 0; i < n; i++)
+			{
+				const double one = std::max(1.0 - r->eta_var[i] * r->site_w[i], 1e-10);
+				apart[(size_t) i] = std::abs(lik.score(tp.ym[i], r->eta_mean[i])) * std::sqrt(std::max(r->eta_var[i], 0.0) / one) > LOO_DIST_MAX;
+			}
+		}
+	}
+	draws.emplace();
+	TermPass::PointRatios ratios;
+	const bool ok = tp.sample(points, w, c, apart, count, threads, *draws, &ratios);
+	static const bool diag = []() {
+		const char *e = std::getenv("PHON_DIAG_LOO");
+		return (e && e[0] && e[0] != '0') || diag_grid_on();
+	}();
+	double gain = nan;
+	const double ess = draws->ess, S = (double) draws->count;
+	if (!ok) draws.reset();
+	else
+	{
+		gain = reweight_rule(rule, tp.ratio_polynomial(ratios, ess));
+		if (std::isfinite(gain)) error = std::sqrt(std::max(1.0 / ess - 1.0 / S, 0.0));
+	}
+	if (diag)
+		std::fprintf(stderr, "PHON_DIAG_LOO several terms: term %ld integrated over (%ld levels), %ld other dimensions, %ld points, %.0f draws, "
+		             "%s, effective sample size %.1f, log marginal %+.4f (SE %.4f) (%.3f s)\n",
+		             (long) tp.a, (long) lay.J[tp.a], (long) tp.m, (long) points.size(), S, ok ? "used" : "not used", ess, gain, error,
+		             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+	return gain;
+}
+
 // Bayesian non-Gaussian mixed model, and (lay.G == 0, n_chol == 0) a model
 // without random effects in the negative binomial, beta or Student-t family:
 // integration over θ = (Cholesky parameters, [log dispersion...]) with the
@@ -13719,22 +14249,27 @@ static bool inla_grid_integrate_pirls(
 	// 25b); the log marginal likelihood gains log Σ_k w_k e^{c_k} (with the
 	// weights before). With several random terms, c_k comes from TermPass:
 	// the effects of one term integrated over level by level, the Laplace
-	// approximation kept for the coefficients and the other terms. The
-	// moments of β given θ_k, WAIC and LOO keep the normal approximation and
-	// the cavity there, with the new weights.
+	// approximation kept for the coefficients and the other terms; then
+	// weighted draws of these (TermPass::sample) give WAIC and LOO, and the
+	// error that this approximation leaves in p(y, θ_k). The moments of β given
+	// θ_k keep the normal approximation there.
 	std::optional<GroupPass> gp;
 	if (GroupPass::eligible(lay, fam.name, priors, coef_names))
 		gp.emplace(rule, fam.name, Xm, ym, lay, n, p, n_chol, *priors, *coef_names, off_ptr);
 	std::vector<double> gp_c;   // c_k
+	std::function<GridPointResult(intptr_t)> refill;
+	refill = [&](intptr_t k) { return point_at(rule.theta[k], &rule.res[k]); };
+	std::optional<LooDraws> term_draws;
+	double draws_error = 0.0;   // the Monte Carlo standard error of the log marginal likelihood that the draws add
 	double lml_correction = std::numeric_limits<double>::quiet_NaN();
 	if (TermPass::eligible(lay, fam.name, priors, coef_names))
 	{
 		const auto t_c = std::chrono::steady_clock::now();
-		intptr_t term = -1;
+		std::unique_ptr<TermPass> tp;
 		std::vector<double> at_mode;
 		TermPass::Report report;
 		const std::vector<double> c = term_pass_corrections(rule, fam.name, Xm, ym, lay, n, p, n_chol, *priors, *coef_names,
-		                                                    off_ptr, ev.threads, term, at_mode, report);
+		                                                    off_ptr, ev.threads, tp, at_mode, report);
 		if (!c.empty()) lml_correction = reweight_rule(rule, c);
 		if (diag_grid_on())
 		{
@@ -13742,8 +14277,13 @@ static bool inla_grid_integrate_pirls(
 				std::fprintf(stderr, "PHON_DIAG_GRID term %ld: Laplace correction at the mode %.6f\n", (long) g, at_mode[(size_t) g]);
 			std::fprintf(stderr, "PHON_DIAG_GRID Laplace correction of the log marginal (term %ld; %ld points computed, %ld failed, "
 			                     "rms of the polynomial %.4f): %.6f (%.3f s)\n",
-			             (long) term, (long) report.computed, (long) report.failed, report.rms, lml_correction,
+			             tp ? (long) tp->a : -1L, (long) report.computed, (long) report.failed, report.rms, lml_correction,
 			             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_c).count());
+		}
+		if (tp && std::isfinite(lml_correction))
+		{
+			const double more = term_pass_draws(rule, *tp, c, lay, n_chol, ev.threads, refill, term_draws, draws_error);
+			if (std::isfinite(more)) lml_correction += more;
 		}
 	}
 	if (gp)
@@ -13794,18 +14334,19 @@ static bool inla_grid_integrate_pirls(
 		}
 		written = write_rule_log_marginal(model, rule, laplace, hyper_prior_log_constant(lay, priors, fam.name));
 		if (written && std::isfinite(lml_correction) && std::isfinite(model.log_marginal)) model.log_marginal += lml_correction;
+		if (written && draws_error > 0.0) model.log_marginal_se = std::hypot(model.log_marginal_se, draws_error);
 	}
 
 	// ── 6. WAIC and LOO ─────────────────────────────────────────
-	// Without draws for the families of loo_without_draws (Laplace-LOO, and
-	// the group integrals of GroupPass with one grouping factor); otherwise u
+	// From the draws made above with several random terms. Without draws for the
+	// other models of the families of loo_without_draws (Laplace-LOO, and the
+	// group integrals of GroupPass with one grouping factor); otherwise u
 	// is drawn from its conditional posterior at the grid point of each draw
 	// (the Laplace linearisation there), and without random effects the draws
 	// are those of β and the dispersion.
-	std::function<GridPointResult(intptr_t)> refill;
-	refill = [&](intptr_t k) { return point_at(rule.theta[k], &rule.res[k]); };
 	const auto t_loo = std::chrono::steady_clock::now();
-	if (!(loo_without_draws(fam.name)
+	if (term_draws) write_loo_draws(model, *term_draws);
+	else if (!(loo_without_draws(fam.name)
 	      && compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, n_chol, fam.name, refill,
 	                                        gp ? &*gp : nullptr, ev.threads)))
 	{

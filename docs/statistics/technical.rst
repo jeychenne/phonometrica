@@ -369,7 +369,8 @@ from the coefficients, whose posterior distribution is close to a normal distrib
    term, the approximation is then corrected with the integral for each speaker, calculated by adaptive Gauss–Hermite quadrature.
    If such a model has several random terms, the correction applies to one of them, namely the term for which it is the
    largest (usually the term with the fewest observations per level, such as the words of a corpus): its random effects are
-   integrated by quadrature, level by level, and the Laplace approximation is kept for the coefficients and the other terms.
+   integrated by quadrature, level by level, and the Laplace approximation is kept for the coefficients and the other terms. The error
+   that remains is then estimated from weighted draws of the coefficients and of the random effects of the other terms, and removed.
 2. **Posterior of the coefficients, given the hyperparameters.** It is a normal distribution, which is exact for a Gaussian model. For the
    other families, its mean is adjusted to take skewness into account (the *simplified Laplace* correction).
 3. **Integration.** The distributions of the second step are averaged over a set of values of the hyperparameters, weighted by their
@@ -530,11 +531,20 @@ coefficients, as is often the case with several predictors and a few hundred obs
 observation is then given. In the models with which this method was validated, the error of LOO-IC was less than 0.3, except for an extreme
 outlier, which was reported by its :math:`k`. In data sets with more than 16,000 observations, the quadrature is always used.
 
+If these models have several random terms, as in ``(1 | Speaker) + (1 | Word)``, WAIC and LOO-IC are always computed from weighted draws
+(1,000 to 8,000, depending on the size of the data), and the Pareto :math:`k` of each observation is given. The random effects of one term
+are integrated by quadrature; the coefficients, the other random effects and the standard deviations are drawn. In comparison with Stan,
+the error of LOO-IC was 0.3 on average and 1.6 at most on 24 data sets of up to 7,787 observations. The largest one occurred in a Poisson
+model with five observations per level in both terms, where some values of :math:`k` were too high. If there are more than 64,000
+observations, or more than 1,500 coefficients and random effects besides those of the integrated term, the analytical approximation is
+used instead. It is less accurate (its LOO-IC was 17 higher than that of the draws with 20,000 observations), and models with different
+random terms should then be compared with caution.
+
 **Log marginal likelihood.** It is the integral over the hyperparameters that is computed for the estimation. With three or more
 hyperparameters, and in GAMs, it contains a Monte Carlo error, which is displayed. For binomial, Poisson and negative binomial models,
-the Laplace approximation is corrected by quadrature for one random term (see :ref:`stat-bayesian-estimation-method`). It is not
-corrected for the other terms, nor in the beta and Student *t* families: if several terms have few observations per level, the value
-may remain too low. Writing the random intercepts as ``s(Speaker, bs=re) + s(Word, bs=re)`` may then provide a more accurate value.
+the Laplace approximation is corrected by quadrature for one random term and, if there are several terms, by weighted draws for the others
+(see :ref:`stat-bayesian-estimation-method`). These draws add a small Monte Carlo error. The approximation is not corrected in the beta and
+Student *t* families: if several terms have few observations per level, the value may be too low.
 
 The straight-line component of a smooth has a flat prior. The marginal likelihoods of models with different components of this type are
 thus not comparable, which is why no Bayes factor is given.

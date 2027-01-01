@@ -278,8 +278,8 @@ int main(int argc, char **argv)
 		      std::string(cases[i].formula) + ": the same log marginal likelihood and Monte Carlo error");
 		// Fix batches 25 and 25b: WAIC and LOO without draws (flagged observations, no Pareto k) but for Gaussian,
 		// binomial and Poisson models without random effects or smooths, and GAMs whose coefficients are far from
-		// normal, and binomial, Poisson and negative binomial models with one random term and observations that are
-		// sensitive to the coefficients (draws): one or the other, never both.
+		// normal, and binomial, Poisson and negative binomial models with several random terms, or with one and
+		// observations that are sensitive to the coefficients (draws): one or the other, never both.
 		const std::string fo = cases[i].formula, fa = cases[i].family;
 		const bool draws = fo.find('|') == std::string::npos && fo.find("s(") == std::string::npos
 		                   && (fa == "gaussian" || fa == "binomial" || fa == "poisson");

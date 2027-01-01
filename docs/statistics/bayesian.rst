@@ -159,9 +159,8 @@ model. The following table indicates the types of models that can be reported as
        up to two correlated effects per term
    * - **Confirm important results**
      - Models with a more complex random structure; GAMs with random smooths or difference smooths; Student *t* models with
-       :math:`\nu` close to 2; separated data; standard deviations of crossed random effects in beta and Student *t* models,
-       and in models of binary data or counts in which two terms both have few observations per level; comparisons of
-       non-Gaussian models with crossed random effects
+       :math:`\nu` close to 2; separated data; standard deviations of crossed random effects in beta and Student *t* models;
+       comparisons of beta and Student *t* models with crossed random effects
    * - **Use another program**
      - Models with many correlated random effects per speaker (more than four or so)
 

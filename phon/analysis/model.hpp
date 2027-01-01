@@ -632,10 +632,10 @@ struct Model
 	// draws of the fit (loo's min(1 - 1/log10(S), 0.7): 0.67 for 1000).
 	double pareto_k_threshold = std::numeric_limits<double>::quiet_NaN();
 	// Models whose WAIC and LOO are computed without draws (mixed models and
-	// GAMs, fix batches 25 and 25b, except non-Gaussian ones with one random
-	// term and observations that are sensitive to the coefficients; models
-	// without random effects in the negative binomial, beta and Student-t
-	// families): no Pareto k
+	// GAMs, fix batches 25 and 25b, except binomial, Poisson and negative
+	// binomial ones with several random terms, or with one and observations
+	// that are sensitive to the coefficients; models without random effects in
+	// the negative binomial, beta and Student-t families): no Pareto k
 	// (pareto_k is empty) and, per observation, 1 where the leave-one-out
 	// value may be unreliable, 0 elsewhere (an observation far from its
 	// leave-one-out prediction whose value could not be corrected, or whose
