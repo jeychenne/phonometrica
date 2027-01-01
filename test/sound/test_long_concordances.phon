@@ -439,5 +439,14 @@ for table in [again, step_again] do
 	end
 end
 
+# L20: brackets: the rows are measurement points in the long layout.
+var c20 = run(Query(spec("long")))
+var r20 = c20[3:8, :]
+assert(r20 is Concordance and r20.nrow == 6 and r20.headers == c20.headers, "L20: six points of two matches, got " & r20.nrow)
+assert(to_string(r20[:, "F1"]) == to_string(c20[3:8, "F1"]) and r20[:, "Target"] == c20[3:8, "Target"], "L20: the same values")
+var d20 = c20[3:8, ["Target", "F1", "F2"]]
+assert(d20 is Dataset and d20.ncol == 3 and to_string(d20[:, "F1"]) == to_string(r20[:, "F1"]), "L20: columns by name")
+assert(c20[8:3 step -1, :][:, "Target"] == c20[8:3 step -1, "Target"], "L20: reversed points")
+
 remove_directory(dir, recursive = true)
 print("long concordances: all tests passed")

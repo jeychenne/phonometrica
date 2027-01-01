@@ -18,7 +18,7 @@ Release notes
 
 - **Metadata.** Codes such as ``007`` are no longer rejected when they are imported from a CSV file into a category that contains texts. Exporting metadata no longer replaces an existing file without asking.
 
-- **Scripting.** Values changed with ``set_cell()`` are now saved with the project. ``predict()`` now works with a data table that has just been loaded.
+- **Scripting.** Cells, rows and columns of data tables can be selected with square brackets, as in ``data[1:100, ["Vowel", "F1"]]`` (see :ref:`table-brackets`). Values changed with ``set_cell()`` are now saved with the project. ``predict()`` now works with a data table that has just been loaded.
 
 1.1.0 (29/12/2026)
 ~~~~~~~~~~~~~~~~~~

@@ -33,6 +33,7 @@ class String;
 
 struct Cell;
 struct Class;
+struct ForeignIndexer;
 
 // One field of a user-defined class (architecture §5.6). Fields are laid out in the
 // instance in declaration order, a subclass's own fields following its base's, so
@@ -114,6 +115,9 @@ struct Class
 	// descriptors (owned; base fields first, then own), null for builtins.
 	FieldInfo *fields = nullptr;
 	int32_t field_count = 0;
+
+	// The brackets of a registered C++ class (object/indexer.hpp; owned), null if it has none of its own.
+	ForeignIndexer *indexer = nullptr;
 
 	bool is_value() const noexcept { return flags & CLASS_VALUE; }
 	bool is_ref() const noexcept { return flags & CLASS_REF; }

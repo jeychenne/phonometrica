@@ -3,7 +3,7 @@
 Concordances
 ============
 
-A ``Concordance`` lists the matches of a :doc:`query <query>`, one per row, or the events that a script chose with :func:`create_concordance`. It is also a data table: the functions of :ref:`scripting-dataset`, such as :func:`get_cell`, :func:`save` or :func:`to_csv`, apply to it as well. The functions on this page apply only to concordances.
+A ``Concordance`` lists the matches of a :doc:`query <query>`, one per row, or the events that a script chose with :func:`create_concordance`. It is also a data table: the functions of :ref:`scripting-dataset`, such as :func:`get_cell`, :func:`save` or :func:`to_csv`, apply to it as well, and so do the :ref:`square brackets <table-brackets>`: for example, ``concordance[:, ["Target", "F1"]]`` is a dataset with these two columns. The functions on this page apply only to concordances.
 
 
 Functions

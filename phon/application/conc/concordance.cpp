@@ -8,6 +8,7 @@
 #include <set>
 #include <unordered_set>
 #include <phon/application/conc/concordance.hpp>
+#include <phon/application/dataset.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/protocol_apply.hpp>
@@ -1390,13 +1391,9 @@ void Concordance::write_xlsx_cell(intptr_t i, intptr_t j, utils::XlsxRowWriter &
 		row.number(parse_numeric_cell(text.view()));
 		return;
 	}
-	// The properties, before the description, have a type.
-	auto &props = property_columns();
-	intptr_t k = j - (column_count() - 1 - props.size());
-	if (k >= 0 && k < props.size() && !text.empty())
+	// The properties have a type.
+	if (auto property = text.empty() ? Property() : cell_property(i, j); property.valid())
 	{
-		intptr_t mi = (m_layout == Layout::Long && has_measurement_data()) ? match_for_row(i) : i;
-		auto property = m_matches[mi]->annotation()->get_property(props[k]);
 		if (property.type() == typeid(double))
 		{
 			row.number(property.numeric_value());
@@ -1409,6 +1406,28 @@ void Concordance::write_xlsx_cell(intptr_t i, intptr_t j, utils::XlsxRowWriter &
 		}
 	}
 	row.text(text.view());
+}
+
+Property Concordance::cell_property(intptr_t i, intptr_t j) const
+{
+	auto &props = property_columns();
+	intptr_t k = j - (column_count() - 1 - props.size()); // the properties are before the description
+	if (k < 0 || k >= props.size()) return Property();
+	intptr_t mi = (m_layout == Layout::Long && has_measurement_data()) ? match_for_row(i) : i;
+	return m_matches[mi]->annotation()->get_property(props[k]);
+}
+
+Concordance::CellType Concordance::cell_type(intptr_t i, intptr_t j) const
+{
+	double x;
+	if (j == 1 || numeric_cell(i, j, x)) return CellType::Number; // column 1 is the number of the layer
+	if (get_cell(i, j).empty()) return CellType::Empty;
+	if (auto property = cell_property(i, j); property.valid())
+	{
+		if (property.type() == typeid(double)) return CellType::Number;
+		if (property.type() == typeid(bool)) return CellType::Boolean;
+	}
+	return CellType::Text;
 }
 
 String Concordance::cell_value(intptr_t i, intptr_t j, NumericCell *num) const
@@ -3327,7 +3346,7 @@ void Concordance::copy_metadata_to(Concordance &target) const
 }
 
 Handle<Concordance> Concordance::derive(Array<AutoMatch> matches, const std::vector<MatchOrigin> &origins,
-                                        const String &label, const Concordance *other) const
+                                        const String &label, const Concordance *other, bool in_project) const
 {
 	auto conc = Handle<Concordance>::make(m_target_count, m_context_type, m_context_length, std::move(matches), nullptr);
 	conc->set_label(label, false);
@@ -3393,7 +3412,7 @@ Handle<Concordance> Concordance::derive(Array<AutoMatch> matches, const std::vec
 	conc->m_aux_formant_erb  = m_aux_formant_erb  || (other && other->m_aux_formant_erb);
 	conc->m_aux_formant_bark = m_aux_formant_bark || (other && other->m_aux_formant_bark);
 
-	Project::get()->data()->append(conc, false);
+	if (in_project) Project::get()->data()->append(conc, false);
 
 	return conc;
 }
@@ -3531,7 +3550,7 @@ Handle<Concordance> Concordance::complement(const Concordance &other, const Stri
 	return select_common(other, false, label);
 }
 
-Handle<Concordance> Concordance::subset(const std::vector<int> &rows_0based, const String &label) const
+Handle<Concordance> Concordance::subset(const std::vector<int> &rows_0based, const String &label, bool in_project) const
 {
 	const intptr_t nrow = row_count();
 	const bool long_layout = is_long_layout();
@@ -3569,7 +3588,72 @@ Handle<Concordance> Concordance::subset(const std::vector<int> &rows_0based, con
 	}
 	finish_match();
 
-	return derive(std::move(result), origins, label);
+	return derive(std::move(result), origins, label, nullptr, in_project);
+}
+
+Handle<Dataset> Concordance::select(const std::vector<int> &rows, const std::vector<intptr_t> &columns,
+                                    const String &label) const
+{
+	auto result = Dataset::create_empty(intptr_t(rows.size()));
+	result->set_label(label, false);
+
+	// The type of a column depends on all its cells, so that it does not change with the rows selected.
+	auto column_type = [this](intptr_t j) -> CellType {
+		double x;
+		if (row_count() > 0 && numeric_cell(0, j, x)) return CellType::Number;
+		auto type = CellType::Empty;
+		bool missing = false;
+		for (intptr_t i = 0; i < row_count(); i++)
+		{
+			auto t = cell_type(i, j);
+			if (t == CellType::Text) return t;
+			if (t == CellType::Empty) missing = true;
+			else if (type == CellType::Empty) type = t;
+			else if (t != type) return CellType::Text;
+		}
+		// A Boolean column cannot have missing values.
+		return type == CellType::Empty || (type == CellType::Boolean && missing) ? CellType::Text : type;
+	};
+
+	for (auto j : columns)
+	{
+		auto name = get_header(j);
+		if (result->find_column(name) >= 0) throw error("The column \"%\" is selected twice", name);
+
+		switch (column_type(j))
+		{
+		case CellType::Number:
+		{
+			std::vector<double> values;
+			for (int i : rows)
+			{
+				auto property = cell_property(i, j);
+				bool stored = property.valid() && property.type() == typeid(double);
+				values.push_back(stored ? property.numeric_value() : get_number(i, j));
+			}
+			result->add_numeric_column(name, values);
+			break;
+		}
+		case CellType::Boolean:
+		{
+			std::vector<bool> values;
+			for (int i : rows) values.push_back(cell_property(i, j).boolean_value());
+			result->add_boolean_column(name, values);
+			break;
+		}
+		default:
+		{
+			std::vector<String> values;
+			for (int i : rows) values.push_back(get_cell(i, j));
+			result->add_text_column(name, values);
+		}
+		}
+		auto k = result->column_count() - 1;
+		result->set_unit(k, get_unit(j));
+		result->set_origin(k, get_origin(j));
+	}
+
+	return result;
 }
 
 void Concordance::append_new_column(AuxColumn col)

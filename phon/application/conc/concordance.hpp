@@ -12,6 +12,8 @@
 
 namespace phonometrica {
 
+class Dataset;
+
 // Forward declarations (full definitions in phon/application/protocol.hpp and protocol_apply.hpp).
 class Protocol;
 struct ProtocolApplyResult;
@@ -423,8 +425,13 @@ public:
 
 	/// Create a subset containing only the specified rows (0-based indices of the current layout). In long layout, a
 	/// match of which only some rows are listed keeps only these measurement points (see QueryMatch::points).
-	/// The result is a new in-memory Concordance added to the project.
-	Handle<Concordance> subset(const std::vector<int> &rows_0based, const String &label) const;
+	/// The result is a new in-memory Concordance, added to the project unless `in_project` is false.
+	Handle<Concordance> subset(const std::vector<int> &rows_0based, const String &label, bool in_project = true) const;
+
+	/// A dataset with these rows (of the current layout) and these columns (0-based), in the order given. It is not
+	/// added to the project. Numbers are copied as stored, and columns have the type that they have in an XLSX file, except
+	/// that a column whose cells differ in type is a text. Throws if a column is listed twice.
+	Handle<Dataset> select(const std::vector<int> &rows, const std::vector<intptr_t> &columns, const String &label) const;
 
 	/// True if `name` is the name of a column of this concordance: its displayed name (alias) or its default name.
 	/// Measurement columns of the other layout (wide/long) are included, since toggling the layout must not create
@@ -646,9 +653,16 @@ protected:
 	};
 
 	/// Make a concordance from matches derived from this one (and from `other`, in a union): metadata, names, units and
-	/// added columns, whose values follow `origins` (one per match). It is added to the project.
+	/// added columns, whose values follow `origins` (one per match). It is added to the project if `in_project` is true.
 	Handle<Concordance> derive(Array<AutoMatch> matches, const std::vector<MatchOrigin> &origins, const String &label,
-	                           const Concordance *other = nullptr) const;
+	                           const Concordance *other = nullptr, bool in_project = true) const;
+
+	/// The type of a cell: that of its measurement, or of the property that it shows. The number of a layer is a number.
+	enum class CellType { Empty, Number, Boolean, Text };
+	CellType cell_type(intptr_t i, intptr_t j) const;
+
+	/// The property that cell (i, j) shows; not valid if the column is not that of a property, or if it has no value.
+	Property cell_property(intptr_t i, intptr_t j) const;
 
 	/// Shared by intersect() and complement().
 	Handle<Concordance> select_common(const Concordance &other, bool common, const String &label) const;

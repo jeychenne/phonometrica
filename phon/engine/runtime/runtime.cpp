@@ -269,6 +269,23 @@ void register_foreign_field(Class *cls, const char *name, NativeFn fn, Cell *env
 	add_foreign_field(cls, s, reinterpret_cast<Cell *>(nf), result);
 }
 
+void raise_current_exception(Isolate &iso)
+{
+	try
+	{
+		throw;
+	}
+	catch (RuntimeError &)
+	{
+		throw;
+	}
+	catch (std::exception &e)
+	{
+		iso.raise(String(e.what()), 0);
+	}
+	PHON_UNREACHABLE_MSG("raise() returned");
+}
+
 // Register a C++ type as a phon class (native_traits.hpp add_class<T>). Marked
 // CLASS_BUILTIN so the compiler's name resolver finds it (usable in `is`/annotations and
 // dispatch), which also makes it non-script-constructible — instances come from C++.

@@ -579,6 +579,110 @@ TEST_CASE("embed: a foreign subclass inherits its base's fields by chain lookup"
 	CHECK(rt.do_string("p3 is EmbedPoint").as_bool() == true);
 }
 
+// A 3 x 4 grid whose cell (i, j) is 10 i + j, for the brackets of a registered class (add_index).
+struct EmbedGrid
+{
+	double cells[3][4];
+	EmbedGrid()
+	{
+		for (int i = 0; i < 3; ++i)
+			for (int j = 0; j < 4; ++j)
+				cells[i][j] = 10 * (i + 1) + j + 1;
+	}
+};
+struct EmbedSubgrid : EmbedGrid
+{
+};
+
+TEST_CASE("embed: brackets of a registered class")
+{
+	Runtime rt;
+	if (!class_of<EmbedGrid>())
+		rt.add_class<EmbedGrid>("EmbedGrid", rt.get_class("Object"));
+	if (!class_of<EmbedSubgrid>())
+		rt.add_class<EmbedSubgrid>("EmbedSubgrid", rt.get_class("EmbedGrid"));
+	rt.add_function("make_grid", [] { return Handle<EmbedGrid>::make(); });
+	rt.add_function("make_subgrid", [] { return Handle<EmbedSubgrid>::make(); });
+
+	// The sum of the cells selected, or the number of names when the second index is a list.
+	auto get = [](EmbedGrid &g, std::span<const IndexAxis> at) -> Variant {
+		if (at[1].index.is<List>())
+			return Variant::make(at[1].index.to<List>().size());
+		auto count = [](const IndexAxis &a) { return a.is_slice ? a.count : 1; };
+		auto pos = [](const IndexAxis &a, int64_t k) { return a.is_slice ? a.first + k * a.step : a.index.to<int64_t>() - 1; };
+		double sum = 0;
+		for (int64_t i = 0; i < count(at[0]); ++i)
+			for (int64_t j = 0; j < count(at[1]); ++j)
+			{
+				if (pos(at[0], i) > 2)
+					throw std::runtime_error("no such row");
+				sum += g.cells[pos(at[0], i)][pos(at[1], j)];
+			}
+		return Variant::make(sum);
+	};
+	auto set = [](EmbedGrid &g, std::span<const IndexAxis> at, const Variant &value) {
+		if (at[0].is_full)
+			throw std::runtime_error("one cell at a time");
+		g.cells[at[0].index.to<int64_t>() - 1][at[1].index.to<int64_t>() - 1] = value.to<double>();
+	};
+	auto size = [](const EmbedGrid &, int axis) { return axis == 0 ? 3 : 4; };
+	rt.add_index<EmbedGrid>({"rows", "columns"}, "[Index error] a grid takes two indices", size, get, set);
+
+	rt.do_string("var g = make_grid()");
+	CHECK(rt.do_string("g[2, 3]").as_double() == 23.0);
+	CHECK(rt.do_string("g[2, :]").as_double() == 21.0 + 22 + 23 + 24);
+	CHECK(rt.do_string("g[3:1 step -2, -1:4]").as_double() == 34.0 + 14);
+	CHECK(rt.do_string("g[2:1, :]").as_double() == 0.0); // no position
+	CHECK(rt.do_string("g[:, [\"a\", \"b\"]]").as_int() == 2);
+	// A derived class has the brackets of its base.
+	CHECK(rt.do_string("make_subgrid()[1, 1]").as_double() == 11.0);
+
+	// A store changes the object itself, also seen through another name and inside a container.
+	CHECK(rt.do_string("var h = g\ng[1, 1] = 5\nh[1, 1]").as_double() == 5.0);
+	CHECK(rt.do_string("g[1, 1] += 2\nh[1, 1]").as_double() == 7.0);
+	CHECK(rt.do_string("var l = [g]\nl[1][1, 2] = 9\ng[1, 2]").as_double() == 9.0);
+
+	auto error_of = [&](const char *code, int *line = nullptr) -> std::string {
+		try
+		{
+			rt.do_string(code);
+		}
+		catch (RuntimeError &e)
+		{
+			if (line)
+				*line = e.line;
+			return std::string(e.message.data());
+		}
+		return "";
+	};
+	for (const char *code : {"g[1]", "g[1:2]", "g[1, 2, 3]", "g[1, :, 3]", "g[1] = 2", "g[1:2] = 2", "g[1, 2, 3] = 4"})
+		CHECK(error_of(code) == "[Index error] a grid takes two indices");
+	CHECK(error_of("g[1:4, :]") == "[Index error] slice out of range: there are 3 rows");
+	CHECK(error_of("g[:, 0:1]") == "[Index error] slice out of range: there are 4 columns");
+	CHECK(error_of("g[:, 1] = 2") == "one cell at a time");
+	// A C++ exception is a script error, with its line, and can be caught.
+	int line = 0;
+	CHECK(error_of("var a = 1\ng[7, 1]", &line) == "no such row");
+	CHECK(line == 2);
+	CHECK(rt.do_string("var r = \"\"\ntry\n g[7, 1]\ncatch e as Error\n r = e.message\nend\nr").to<String>() == String("no such row"));
+	// A class without an indexer is refused as before.
+	if (!class_of<EmbedPoint>())
+		rt.add_class<EmbedPoint>("EmbedPoint", rt.get_class("Object"));
+	rt.add_function("plain_point", [] { return Handle<EmbedPoint>::make(1.0, 2.0); });
+	CHECK(error_of("plain_point()[1]") == "[Type error] value is not indexable");
+
+	bool threw = false;
+	try
+	{
+		rt.add_index<EmbedGrid>({"rows", "columns"}, "", size, get, set);
+	}
+	catch (std::exception &)
+	{
+		threw = true;
+	}
+	CHECK(threw);
+}
+
 // Explicit Handle<Derived> -> Handle<Base> upcast (implicit converting
 // ctor) and the checked handle_cast<Derived>(Handle<Base>) downcast, plus a
 // container of base handles holding derived instances.

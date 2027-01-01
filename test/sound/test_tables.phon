@@ -1,7 +1,7 @@
 # =====================================================================
 # test_tables.phon — table operations of the dataset view in scripts:
 # remove_rows, remove_column, rename_column, move_column,
-# duplicate_column, subset, unite, intersect, subtract, save.
+# duplicate_column, subset, unite, intersect, subtract, save, brackets.
 # =====================================================================
 # Run by the ctest target "tables" as
 #
@@ -408,5 +408,66 @@ var grouped = fit("y ~ x + (1 | g)", training)
 var by_group = predict(grouped, load(join_path(pdir, "group.csv")), re_form = "g")
 assert(by_group.nrow == 2 and get_header(by_group, 1) == "x", "T16: the same with the random effects")
 remove_directory(pdir, recursive = true)
+
+# T17: brackets. One row and one column give a cell, several rows of one column its values, and the rest a new dataset.
+var x = make()
+set_unit(x, "F1", "Hz")
+var known = len(get_datasets())
+assert(x[2, "F1"] == 500 and x[2, 3] == "b" and x[-1, -1] == "d", "T17: cells")
+assert(x[:, "F1"] == get_column(x, "F1") and x[:, 3] == ["a", "b", "c", "d"], "T17: whole columns")
+assert(x[2:3, "F1"] == @[500, 700] and x[4:1 step -3, "speaker"] == ["d", "a"], "T17: part of a column")
+var rows = x[2:3, :]
+assert(rows is Dataset and rows.nrow == 2 and rows.headers == x.headers, "T17: a slice of rows")
+assert(rows[1, "speaker"] == "b" and rows[2, "F2"] == 1100, "T17: the right rows")
+assert(x[3, :].nrow == 1 and x[3, :][1, "speaker"] == "c", "T17: one row")
+assert(x[4:1 step -1, :][:, "speaker"] == ["d", "c", "b", "a"], "T17: reversed rows")
+assert(x[:, 2:3].headers == ["F2", "speaker"] and x[:, 2:3].nrow == 4, "T17: a slice of columns")
+var named = x[1:2, ["speaker", "F1"]]
+assert(named.headers == ["speaker", "F1"] and named.nrow == 2, "T17: columns by name, in the order of the list")
+assert(named[:, "F1"] == @[300, 500] and get_unit(named, "F1") == "Hz", "T17: values and unit")
+assert(x[:, [-1, "F2"]].headers == ["speaker", "F2"] and x[1, ["F1"]].ncol == 1, "T17: numbers and names, one column")
+assert(x[2:1, :].nrow == 0 and x[2:1, :].ncol == 3 and len(x[2:1, "F1"]) == 0, "T17: no row")
+assert(len(get_datasets()) == known, "T17: nothing is added to the project")
+# A selection is a copy; an assignment changes the table itself.
+rows[1, "F1"] = 1
+assert(rows[1, "F1"] == 1 and x[2, "F1"] == 500, "T17: the selection is a copy")
+x[2, "F1"] = 510.25
+x[1, "F1"] += 5
+x[-1, "speaker"] = "z"
+x[3, "F1"] = null
+assert(get_cell(x, 2, 1) == 510.25 and get_cell(x, 1, 1) == 305 and get_cell(x, 4, 3) == "z" and x[3, 1] == null, "T17: assignments")
+assert(contains(error_of(function() x[1] end), "takes a row and a column"), "T17: one index")
+assert(contains(error_of(function() x["F1"] end), "takes a row and a column"), "T17: one name")
+assert(contains(error_of(function() x[1:2] end), "takes a row and a column"), "T17: one slice")
+assert(contains(error_of(function() x[1:5, :] end), "there are 4 rows"), "T17: slice of rows out of range")
+assert(contains(error_of(function() x[:, 1:5] end), "there are 3 columns"), "T17: slice of columns out of range")
+assert(contains(error_of(function() x[5, 1] end), "row 5 is out of range"), "T17: row out of range")
+assert(contains(error_of(function() x[1, "F9"] end), "no column named \"F9\""), "T17: unknown column")
+assert(contains(error_of(function() x[:, ["F1", "F9"]] end), "no column named \"F9\""), "T17: unknown column in a list")
+assert(contains(error_of(function() x[:, ["F1", 1]] end), "selected twice"), "T17: a column twice")
+assert(contains(error_of(function() x[:, []] end), "no column is selected"), "T17: empty list")
+assert(contains(error_of(function() x[:, {"F1", "F2"}] end), "a list of names"), "T17: a set")
+assert(contains(error_of(function() x[[1, 2], :] end), "use subset()"), "T17: a list of rows")
+assert(contains(error_of(function() x["a", 1] end), "a row is given by"), "T17: a name as row")
+assert(contains(error_of(function() x[:, "F1"] = 2 end), "only one cell"), "T17: a column cannot be assigned")
+assert(contains(error_of(function() x[1, ["F1"]] = 2 end), "only one cell"), "T17: nor a list of columns")
+assert(contains(error_of(function() x[1, "F1"] = [2] end), "the value must be"), "T17: type of the value")
+# A Boolean column keeps its type, and a selection can be saved, which adds it to the project.
+var xdir = join_path(get_temp_directory(), "phon_test_index")
+if exists(xdir) then
+	remove_directory(xdir, recursive = true)
+end
+create_directory(xdir)
+var xf = File(join_path(xdir, "b.csv"), "w")
+write(xf, "x\tok\n1\ttrue\n2\tfalse\n")
+close(xf)
+var flags = load(join_path(xdir, "b.csv"))[:, ["ok", "x"]]
+assert(get_column_type(flags, "ok") == "boolean" and flags[1, "ok"] == true and flags[2, "ok"] == false, "T17: a Boolean column")
+known = len(get_datasets())
+save(named, join_path(xdir, "named.csv"))
+assert(len(get_datasets()) == known + 1, "T17: a saved selection is in the project")
+remove_directory(xdir, recursive = true)
+# Functions take a selection like any other dataset.
+assert(mean(filter(x[:, ["F2", "speaker"]], "F2 > 1200")[:, "F2"]) == mean(@[2200, 1500, 1900]), "T17: filter a selection")
 
 print("tables: all tests passed")

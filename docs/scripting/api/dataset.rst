@@ -21,7 +21,7 @@ In the other examples, ``data`` represents this dataset.
 
 .. note::
 
-   Functions that create a data table add it to the project, but it has no file yet. Use :func:`save` to keep it. Similarly, modifications of an existing data table are lost if it is not saved.
+   Functions that create a data table add it to the project, but it has no file yet. By contrast, a selection with :ref:`square brackets <table-brackets>` is not added to the project. Use :func:`save` to keep it. Similarly, modifications of an existing data table are lost if it is not saved.
 
 
 Access to data tables
@@ -94,6 +94,46 @@ Fields
      - Path, name and description of the file
    * - ``target_count``
      - Number of targets of a concordance (one per constraint of the query)
+
+
+.. _table-brackets:
+
+Square brackets
+---------------
+
+As in an :doc:`array <array>`, square brackets give access to a part of a data table. There is always one index for the rows, followed by one index for the columns. A colon selects several rows or columns: the first and the last ones are included, and a position that is not given stands for the beginning or the end. Columns can also be selected with a list of names:
+
+.. code:: phon
+
+   print(data[1, "F1"])                          # one cell
+   print(mean(data[:, "F1"]))                    # a whole column
+   var first = data[1:100, :]                    # the first 100 rows
+   var formants = data[:, ["Vowel", "F1", "F2"]] # three columns
+
+   data[1, "F1"] = 512                           # modifies a cell
+
+The type of the result depends on the selection:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Selection
+     - Result
+   * - ``data[1, "F1"]``
+     - The value of the cell, as with :func:`get_cell`
+   * - ``data[:, "F1"]``, ``data[1:100, "F1"]``
+     - The values of the column, as with :func:`get_column`
+   * - ``data[1:100, :]``, ``data[1, :]``
+     - A data table of the same type with these rows
+   * - ``data[:, ["Vowel", "F1"]]``, ``data[:, 2:4]``
+     - A dataset with these columns, in the order of the list
+
+Since the columns of a concordance depend on its query, a selection of some of them is a dataset, which is no longer linked to the annotations. To select rows and keep the matches, use ``:`` for the columns, as in ``concordance[1:100, :]``.
+
+A selection is a copy: modifying it does not change the original. It is not added to the project, unless it is saved with :func:`save`. To add it without saving it, or to give it a name, use :func:`subset` or :func:`filter` instead. These functions can also select rows that do not follow each other, or that satisfy a condition.
+
+Only one cell can be modified at a time. To modify a whole column, add a new one with :func:`add_column` or :func:`transform`.
 
 
 Cells and columns
@@ -334,7 +374,7 @@ With the option ``flag``, the function does not create a data table. It adds a c
 
 .. function:: subset(table as DataTable, rows as List [, options as Table])
 
-Creates a data table with the rows whose numbers are in the list. The option ``label`` is its name.
+Creates a data table with the rows whose numbers are in the list. The rows remain in the order of the original. The option ``label`` is its name. Consecutive rows can also be selected with :ref:`square brackets <table-brackets>`.
 
 ------------
 

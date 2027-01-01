@@ -6,9 +6,13 @@
 #include <phon/engine/base/alloc.hpp>
 #include <phon/engine/core/cell.hpp>
 #include <phon/engine/core/vector.hpp>
+#include <phon/engine/object/indexer.hpp>
 #include <phon/engine/object/instance.hpp>
 
 #include <cstring>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace phonometrica {
 
@@ -38,6 +42,7 @@ struct Registry
 		{
 			if (owned[i]->fields)
 				sys_free(owned[i]->fields);
+			delete owned[i]->indexer;
 			delete owned[i];
 		}
 		for (intptr_t i = 0; i < owned_names.size(); ++i)
@@ -191,6 +196,22 @@ const FieldInfo *find_foreign_field(const Class *c, Symbol name) noexcept
 		if (slot >= 0)
 			return &c->fields[slot];
 	}
+	return nullptr;
+}
+
+void set_foreign_indexer(Class *c, ForeignIndexer indexer)
+{
+	PHON_ASSERT_MSG(c->flags & CLASS_FOREIGN, "set_foreign_indexer on a non-foreign class");
+	if (c->indexer)
+		throw std::runtime_error(std::string("[Registration error] class '") + c->name + "' already has an indexer");
+	c->indexer = new ForeignIndexer(std::move(indexer));
+}
+
+const ForeignIndexer *find_foreign_indexer(const Class *c) noexcept
+{
+	for (; c != nullptr; c = c->base)
+		if (c->indexer)
+			return c->indexer;
 	return nullptr;
 }
 

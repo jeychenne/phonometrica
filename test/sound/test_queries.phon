@@ -537,5 +537,38 @@ close(fm28)
 phon.project.import_metadata(meta28, ";")
 assert(get_property(f28, "Age") == 43, "T28: a file of an older version, got " & get_property(f28, "Age"))
 
+# T29: brackets on a concordance. All the columns give a concordance, and a selection of columns a dataset.
+add_property(f28, "Native", true)
+add_property(a2, "Native", false)
+var c29 = run(Query({"measure": "formants", "layer": 2, "op": "matches", "text": "^[al]$", "files": [f28, a2]}))
+add_column(c29, [i for i, x in c29[:, "F1"]], "Rank")
+var known29 = len(get_concordances())
+assert(c29.nrow == 5, "T29: 5 matches, got " & c29.nrow)
+assert(c29[2, "F1"] == get_cell(c29, 2, "F1") and c29[-1, "Target"] == get_cell(c29, 5, "Target"), "T29: cells")
+assert(to_string(c29[2:3, "F1"]) == to_string(get_column(c29, "F1")[2:3]), "T29: part of a column")
+var r29 = c29[2:4, :]
+assert(r29 is Concordance and r29.nrow == 3 and r29.headers == c29.headers, "T29: rows")
+assert(r29[:, "Rank"] == @[2, 3, 4] and r29[1, "Target"] == c29[2, "Target"], "T29: the right rows, with the added column")
+assert(get_match(r29, 1).annotation.path == get_match(c29, 2).annotation.path, "T29: matches are kept")
+var s29 = c29[:, ["Target", "F2", "Sex", "Age", "Native", "Rank"]]
+assert(s29 is Dataset and s29.nrow == 5, "T29: columns by name give a dataset")
+assert(s29.headers == ["Target", "F2", "Sex", "Age", "Native", "Rank"], "T29: names, got " & s29.headers)
+assert(to_string(s29[:, "F2"]) == to_string(c29[:, "F2"]), "T29: numbers as stored")
+assert(get_unit(s29, "F2") == get_unit(c29, "F2") and get_unit(s29, "F2") == "Hz", "T29: unit")
+assert(s29[:, "Target"] == c29[:, "Target"] and s29[:, "Sex"] == c29[:, "Sex"], "T29: texts")
+assert(get_column_type(s29, "Age") == "numeric" and get_column_type(s29, "Native") == "boolean", "T29: properties have a type")
+for i = 1 to 5 do
+	var annot = get_match(c29, i).annotation
+	assert(s29[i, "Native"] == get_property(annot, "Native"), "T29: Boolean property, row {i}")
+	assert(if annot.path == f28.path then s29[i, "Age"] == 43 else s29[i, "Age"] == null end, "T29: numeric property, row {i}")
+end
+# The type does not depend on the rows selected.
+assert(get_column_type(c29[5:5, ["Age"]], 1) == "numeric" and get_column_type(c29[2:1, ["Age"]], 1) == "numeric", "T29: same type for any rows")
+rename_column(c29, "F2", "second")
+assert(c29[1:2, ["second"]].headers == ["second"], "T29: renamed column")
+assert(len(get_concordances()) == known29, "T29: nothing is added to the project")
+c29[1, "Rank"] = 10
+assert(get_cell(c29, 1, "Rank") == 10 and r29[1, "Rank"] == 2, "T29: assignment to an added column")
+
 remove_directory(dir, recursive = true)
 print("queries: all tests passed")

@@ -103,6 +103,10 @@ public:
 	/// The result is a new in-memory Dataset added to the project.
 	Handle<Dataset> subset(const std::vector<int> &rows_0based, const String &label) const;
 
+	/// A dataset with these rows and these columns (0-based), in the order given; a row may be listed several times.
+	/// It is not added to the project. Throws if a column is listed twice.
+	Handle<Dataset> select(const std::vector<int> &rows, const std::vector<intptr_t> &columns, const String &label) const;
+
 	/// Set the header (column name) for column j (0-based). Throws if another column already has that name.
 	void set_header(intptr_t j, const String &name);
 
@@ -113,6 +117,10 @@ public:
 	/// Append a new text column with the given header and values.
 	/// The values vector must have exactly row_count() elements.
 	void add_text_column(const String &header, const std::vector<String> &values);
+
+	/// Append a new Boolean column with the given header and values.
+	/// The values vector must have exactly row_count() elements.
+	void add_boolean_column(const String &header, const std::vector<bool> &values);
 
 	/// Factory: construct an empty in-memory Dataset with the given row count
 	/// and zero columns. Use add_numeric_column / add_text_column to populate.

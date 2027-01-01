@@ -820,6 +820,12 @@ rt.add_field<Sound>("duration", [](const Sound &s) { return s.duration(); });
   thread.
 - Fields are read-only getters. A derived class finds the fields of its base class through
   the registry. Mutations go through functions.
+- `add_index<T>` (`object/indexer.hpp`) gives a class brackets with a fixed number of
+  indices. It takes the name of each dimension, for errors, and three callables: the size
+  of a dimension, the read and the store. The interpreter resolves the slices and checks
+  them against the size; any other index reaches the class as it is. A store modifies the
+  object in place, hence the class should be a `ClassKind::Reference`. Derived classes
+  inherit the brackets of their base.
 - A type that holds script values (`Variant`, `Handle`) should define `void gc_trace(void
   (*visit)(Cell *)) const`, otherwise a cycle that goes through it is never reclaimed.
   Since the collector does not run the destructor of a condemned object, `void gc_free()`

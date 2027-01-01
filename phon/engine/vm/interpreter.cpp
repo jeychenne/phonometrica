@@ -9,6 +9,7 @@
 #include <phon/engine/compile/diagnostic.hpp>
 #include <phon/engine/object/generic.hpp>
 #include <phon/engine/object/class.hpp>
+#include <phon/engine/object/indexer.hpp>
 #include <phon/engine/object/instance.hpp>
 #include <phon/engine/object/value_ops.hpp>
 #include <phon/engine/lib/array_kernels.hpp>
@@ -1273,7 +1274,8 @@ Value run_loop(Isolate &iso)
 	// only refused if it is reached. Raises the error of for_each_slice_pos in the same cases (checked for the lengths
 	// 0 to 10 and every start, stop and step around them by test_slices.phon).
 	struct SliceRange { int64_t count, first; };
-	auto slice_range = [&](const SliceSpec &s, int64_t n) -> SliceRange {
+	// `unit` names what is counted, for the error of a registered class.
+	auto slice_range = [&](const SliceSpec &s, int64_t n, const char *unit = nullptr) -> SliceRange {
 		const bool up = s.step > 0;
 		if (up ? s.start > s.stop : s.start < s.stop)
 			return {0, 0}; // the step goes away from the stop: no position, and no error
@@ -1281,7 +1283,11 @@ Value run_loop(Isolate &iso)
 		const int64_t steps = up ? (s.stop - s.start) / s.step : (s.start - s.stop) / -s.step;
 		const int64_t last = s.start + steps * s.step;
 		if (s.start < 1 || s.start > n || last < 1 || last > n)
+		{
+			if (unit)
+				iso.raise(String("[Index error] slice out of range: there are " + std::to_string(n) + " " + unit), cur_line());
 			iso.raise(String("[Index error] List slice index out of range"), cur_line());
+		}
 		return {steps + 1, s.start - 1};
 	};
 
@@ -1325,6 +1331,55 @@ Value run_loop(Isolate &iso)
 			}
 		}
 		return v;
+	};
+
+	// The brackets of a registered C++ class (object/indexer.hpp), or null if `obj` is something else or has none.
+	auto foreign_indexer = [&](Value obj) -> const ForeignIndexer * {
+		if (!obj.is_cell())
+			return nullptr;
+		const Class *c = get_class(class_of(obj));
+		return (c->flags & CLASS_FOREIGN) ? find_foreign_indexer(c) : nullptr;
+	};
+	// Its indices: `count` blocks of `width` registers, 1 if they are all values, or 3 (start, stop, step) as for
+	// array_region, where `scalar_mask` marks the blocks that hold a value.
+	auto foreign_axes = [&](const ForeignIndexer *ix, Value obj, const Value *parts, int count, int width,
+	                        uint32_t scalar_mask) -> std::vector<IndexAxis> {
+		// As in invoke(): an error raised without a line reports this one.
+		iso.native_call_line = cur_line();
+		if (count != static_cast<int>(ix->axes.size()))
+			iso.raise(String(ix->usage), cur_line());
+		std::vector<IndexAxis> axes(static_cast<size_t>(count));
+		for (int k = 0; k < count; ++k, parts += width)
+		{
+			IndexAxis &axis = axes[static_cast<size_t>(k)];
+			if (width == 1 || (scalar_mask & (1u << k)))
+			{
+				axis.index = Variant(deref(parts[0]));
+				continue;
+			}
+			const int64_t n = ix->size(iso, obj, k);
+			const SliceSpec s = slice_spec(parts[0], parts[1], parts[2], n);
+			const SliceRange r = slice_range(s, n, ix->axes[static_cast<size_t>(k)].c_str());
+			axis.is_slice = true;
+			axis.is_full = parts[0].is_null() && parts[1].is_null() && parts[2].is_null();
+			axis.first = r.first;
+			axis.count = r.count;
+			axis.step = s.step;
+		}
+		return axes;
+	};
+	auto foreign_get = [&](const ForeignIndexer *ix, Value obj, const Value *parts, int count, int width,
+	                       uint32_t scalar_mask, int dest) {
+		auto axes = foreign_axes(ix, obj, parts, count, width, scalar_mask);
+		Variant r = ix->get(iso, obj, axes);
+		reg_copy(base, dest, r.value());
+	};
+	// The object is modified in place: the slot that holds it does not change.
+	auto foreign_set = [&](const ForeignIndexer *ix, Value obj, const Value *parts, int count, int width,
+	                       uint32_t scalar_mask, Value val) {
+		Variant keep(obj);
+		auto axes = foreign_axes(ix, obj, parts, count, width, scalar_mask);
+		ix->set(iso, obj, axes, Variant(val));
 	};
 
 	// --- Stores ---------------------------------------------------------------------
@@ -1411,6 +1466,8 @@ Value run_loop(Isolate &iso)
 			Value r = vm_call(iso, code, args3, 3);
 			reg_move(tgt, 0, r);
 		}
+		else if (auto *ix = foreign_indexer(obj))
+			foreign_set(ix, obj, &idx, 1, 1, 0, val);
 		else
 			iso.raise(String("[Type error] value does not support indexed assignment"), cur_line());
 	};
@@ -1437,8 +1494,15 @@ Value run_loop(Isolate &iso)
 			return;
 		}
 		if (!is_array(obj))
+		{
+			if (auto *ix = foreign_indexer(obj))
+			{
+				foreign_set(ix, obj, idx, nidx, 1, 0, val);
+				return;
+			}
 			iso.raise(String("[Type error] multi-dimensional indexing requires an Array"),
 			          cur_line());
+		}
 		if (!val.is_number())
 			iso.raise(String("[Type error] Array elements must be numbers"), cur_line());
 		double x = val.to_double();
@@ -1497,6 +1561,11 @@ Value run_loop(Isolate &iso)
 			reg_copy(tgt, 0, arr.to_value());
 			return;
 		}
+		if (auto *ix = foreign_indexer(obj))
+		{
+			foreign_set(ix, obj, parts, 1, 3, 0, val);
+			return;
+		}
 		if (!is_list(obj))
 			iso.raise(String("[Type error] value does not support sliced assignment"), cur_line());
 		int64_t n = reinterpret_cast<ListCell *>(obj.as_cell())->size;
@@ -1536,7 +1605,14 @@ Value run_loop(Isolate &iso)
 	auto store_view = [&](Value *tgt, const Value *parts, int rank, uint32_t scalar_mask, Value val) {
 		Value obj = *tgt;
 		if (!is_array(obj))
+		{
+			if (auto *ix = foreign_indexer(obj))
+			{
+				foreign_set(ix, obj, parts, rank, 3, scalar_mask, val);
+				return;
+			}
 			iso.raise(String("[Type error] multi-dimensional slicing requires an Array"), cur_line());
+		}
 		ArrayRegion v = array_region(reinterpret_cast<ArrayCell *>(obj.as_cell()), parts, rank, scalar_mask);
 		const ArrayCell *rc = nullptr;
 		double scalar = 0;
@@ -3325,6 +3401,8 @@ Value run_loop(Isolate &iso)
 				Value r = vm_call(iso, code, args2, 2);
 				reg_move(base, a, r);
 			}
+			else if (auto *ix = foreign_indexer(obj))
+				foreign_get(ix, obj, &idx, 1, 1, 0, a);
 			else
 				iso.raise(String("[Type error] value is not indexable"), cur_line());
 			break;
@@ -3348,8 +3426,15 @@ Value run_loop(Isolate &iso)
 				break;
 			}
 			if (!is_array(obj))
+			{
+				if (auto *ix = foreign_indexer(obj))
+				{
+					foreign_get(ix, obj, &base[objreg + 1], nidx, 1, 0, a);
+					break;
+				}
 				iso.raise(String("[Type error] multi-dimensional indexing requires an Array"),
 				          cur_line());
+			}
 			auto *arr = reinterpret_cast<ArrayCell *>(obj.as_cell());
 			intptr_t off = array_index_offset(iso, cur_line(), arr, &base[objreg + 1], nidx);
 			reg_move(base, a, Value::make(arr->buf->data[off]));
@@ -3404,6 +3489,8 @@ Value run_loop(Isolate &iso)
 				NumArray view = NumArray::make_view(arr->buf, new_off, 1, &new_dim, &new_stride);
 				reg_copy(base, a, view.to_value());
 			}
+			else if (auto *ix = foreign_indexer(obj))
+				foreign_get(ix, obj, &base[c], 1, 3, 0, a);
 			else
 				iso.raise(String("[Type error] value is not sliceable"), cur_line());
 			break;
@@ -3419,8 +3506,15 @@ Value run_loop(Isolate &iso)
 			uint32_t scalar_mask = op_ax(extra);
 			Value obj = base[objreg];
 			if (!is_array(obj))
+			{
+				if (auto *ix = foreign_indexer(obj))
+				{
+					foreign_get(ix, obj, &base[objreg + 1], rank, 3, scalar_mask, a);
+					break;
+				}
 				iso.raise(String("[Type error] multi-dimensional slicing requires an Array"),
 				          cur_line());
+			}
 			auto *arr = reinterpret_cast<ArrayCell *>(obj.as_cell());
 			ArrayRegion v = array_region(arr, &base[objreg + 1], rank, scalar_mask);
 			if (v.rank == 0) // every axis was scalar: a single element (a Float)

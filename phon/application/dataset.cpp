@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <set>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/column_import.hpp>
@@ -1238,31 +1239,43 @@ Handle<Dataset> Dataset::merge(const DataTable &other, const String &label,
 
 Handle<Dataset> Dataset::subset(const std::vector<int> &rows_0based, const String &label) const
 {
-	// Create an empty result with the same column structure.
-	auto result = Handle<Dataset>::make(nullptr);
-	result->m_labels = m_labels;
-	result->m_units = m_units;
-	result->m_origins = m_origins;
-	result->ncol = ncol;
-	result->m_loaded = true;
-	result->m_content_modified = true;
-	result->set_label(label, false);
-
-	for (intptr_t j = 0; j < ncol; j++) {
-		result->m_columns.append(std::unique_ptr<Column>(m_columns[j]->clone()));
-	}
-	// Columns were cloned with all rows — reset them to empty.
-	for (intptr_t j = 0; j < ncol; j++) {
-		result->m_columns[j]->resize(0);
-	}
-
-	// Append selected rows.
-	for (int row : rows_0based) {
-		result->append_row_from(*this, row);
-	}
+	std::vector<intptr_t> columns(static_cast<size_t>(ncol));
+	std::iota(columns.begin(), columns.end(), intptr_t(0));
+	auto result = select(rows_0based, columns, label);
 
 	auto parent = Project::get()->data().get();
 	parent->append(result, false);
+
+	return result;
+}
+
+Handle<Dataset> Dataset::select(const std::vector<int> &rows, const std::vector<intptr_t> &columns, const String &label) const
+{
+	auto result = create_empty(intptr_t(rows.size()));
+	result->set_label(label, false);
+
+	auto copy_rows = [&rows](const auto &source) {
+		auto col = std::make_unique<std::remove_cvref_t<decltype(source)>>(intptr_t(rows.size()));
+		for (size_t i = 0; i < rows.size(); i++) col->set(intptr_t(i), source.get(rows[i]));
+		return col;
+	};
+	for (auto j : columns)
+	{
+		auto &name = m_labels[j];
+		if (result->find_column(name) >= 0) throw error("The column \"%\" is selected twice", name);
+
+		auto *source = m_columns[j].get();
+		switch (source->type())
+		{
+		case ColumnType::Numeric: result->m_columns.append(copy_rows(*cast_num(source))); break;
+		case ColumnType::Boolean: result->m_columns.append(copy_rows(*cast_bool(source))); break;
+		default: result->m_columns.append(copy_rows(*cast_string(source))); break;
+		}
+		result->m_labels.append(name);
+		result->ncol++;
+		result->set_unit(result->ncol - 1, get_unit(j));
+		result->set_origin(result->ncol - 1, get_origin(j));
+	}
 
 	return result;
 }
@@ -1314,6 +1327,24 @@ void Dataset::add_text_column(const String &header, const std::vector<String> &v
 	check_new_column_names({ header }, "Cannot add column");
 
 	auto new_col = std::make_unique<TColumn<String>>(nrow);
+	for (intptr_t i = 0; i < nrow; i++) {
+		new_col->set(i, values[i]);
+	}
+
+	m_labels.append(header);
+	m_columns.append(std::move(new_col));
+	ncol++;
+	m_content_modified = true;
+}
+
+void Dataset::add_boolean_column(const String &header, const std::vector<bool> &values)
+{
+	if ((intptr_t)values.size() != nrow) {
+		throw error("Cannot add column '%': expected % values, got %", header, nrow, (intptr_t)values.size());
+	}
+	check_new_column_names({ header }, "Cannot add column");
+
+	auto new_col = std::make_unique<TColumn<bool>>(nrow);
 	for (intptr_t i = 0; i < nrow; i++) {
 		new_col->set(i, values[i]);
 	}

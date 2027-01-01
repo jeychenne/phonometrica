@@ -301,6 +301,14 @@ public:
 		register_field<T>(name, std::forward<F>(f));
 	}
 
+	// Let scripts use brackets on a class registered with add_class<T>: one index or slice for each name in `axes`.
+	// See register_index in native_traits.hpp for the callables.
+	template<class T, class Size, class Get, class Set>
+	void add_index(std::vector<std::string> axes, std::string usage, Size size, Get get, Set set)
+	{
+		register_index<T>(std::move(axes), std::move(usage), std::move(size), std::move(get), std::move(set));
+	}
+
 	// Look up a registered class by name (e.g. "Object" for a base). Null if none.
 	Class *get_class(const char *name) const noexcept { return find_class(name); }
 

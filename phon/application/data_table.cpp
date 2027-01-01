@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <phon/file.hpp>
 #include <phon/utils/atomic_file.hpp>
 #include <phon/utils/text.hpp>
@@ -2324,45 +2325,134 @@ void DataTable::initialize(Runtime &rt)
 		return i > 0 ? i - 1 : n + i;
 	};
 
-	rt.add_function("get_cell", [column_arg, column_kind, row_arg](Isolate &iso, DataTable &table, intptr_t i,
-	                                                               const Variant &col) -> Variant {
-		return guarded(iso, [&]() -> Variant {
+	auto read_cell = [column_kind](DataTable &table, intptr_t i, intptr_t j) -> Variant {
+		switch (column_kind(table, j))
+		{
+			case ColumnKind::Numeric:
+			{
+				double x = table.get_number(i, j);
+				return std::isnan(x) ? Variant() : Variant::make(x);
+			}
+			case ColumnKind::Boolean:
+				return Variant::make(table.get_cell(i, j) == "true");
+			default:
+				return Variant::make(table.get_cell(i, j));
+		}
+	};
+	// The value may be a string (read as the column's type), a number, a boolean, or null (a missing value).
+	auto write_cell = [](DataTable &table, intptr_t i, intptr_t j, const Variant &value, const char *fn) {
+		String text;
+		if (value.is_null()) text = String("nan");
+		else if (value.is_bool()) text = String(value.to<bool>() ? "true" : "false");
+		else if (value.is_int()) text = String::convert(intptr_t(value.to<int64_t>()));
+		else if (value.is_number()) text = String::format("%.17g", value.to<double>());
+		else if (value.is<String>()) text = value.to<String>();
+		else throw error("%: the value must be a string, a number, a boolean or null", fn);
+		table.set_cell(i, j, text);
+		table.set_content_modified(true); // saved with the project, as after the other functions
+	};
+	// The cells of column j in these rows. A numeric column is an Array (NaN where a value is missing); any other column a
+	// List of its cells as strings.
+	auto read_column = [column_kind](DataTable &table, const std::vector<int> &rows, intptr_t j) -> Variant {
+		if (column_kind(table, j) == ColumnKind::Numeric)
+		{
+			NumArray result = NumArray::make_1d(intptr_t(rows.size()));
+			double *d = result.detach();
+			for (int i : rows) *d++ = table.get_number(i, j);
+			return Variant::make(result);
+		}
+		List items;
+		for (int i : rows) items.append(Variant::make(table.get_cell(i, j)));
+		return Variant::make(items);
+	};
+
+	rt.add_function("get_cell", [column_arg, row_arg, read_cell](Isolate &iso, DataTable &table, intptr_t i,
+	                                                             const Variant &col) -> Variant {
+		return guarded(iso, [&] {
 			table.open();
 			auto j = column_arg(table, col, "get_cell");
-			i = row_arg(table, i, "get_cell");
-			switch (column_kind(table, j))
-			{
-				case ColumnKind::Numeric:
-				{
-					double x = table.get_number(i, j);
-					return std::isnan(x) ? Variant() : Variant::make(x);
-				}
-				case ColumnKind::Boolean:
-					return Variant::make(table.get_cell(i, j) == "true");
-				default:
-					return Variant::make(table.get_cell(i, j));
-			}
+			return read_cell(table, row_arg(table, i, "get_cell"), j);
 		});
 	});
-	// The value may be a string (read as the column's type), a number, a boolean, or null (a missing value).
-	rt.add_function("set_cell", [column_arg, row_arg](Isolate &iso, DataTable &table, intptr_t i, const Variant &col,
-	                                                  const Variant &value) {
+	rt.add_function("set_cell", [column_arg, row_arg, write_cell](Isolate &iso, DataTable &table, intptr_t i,
+	                                                              const Variant &col, const Variant &value) {
 		guarded(iso, [&] {
 			table.open();
 			auto j = column_arg(table, col, "set_cell");
-			i = row_arg(table, i, "set_cell");
-			String text;
-			if (value.is_null()) text = String("nan");
-			else if (value.is_bool()) text = String(value.to<bool>() ? "true" : "false");
-			else if (value.is_int()) text = String::convert(intptr_t(value.to<int64_t>()));
-			else if (value.is_number()) text = String::format("%.17g", value.to<double>());
-			else if (value.is<String>()) text = value.to<String>();
-			else throw error("set_cell: the value must be a string, a number, a boolean or null");
-			table.set_cell(i, j, text);
-			table.set_content_modified(true); // saved with the project, as after the other functions
+			write_cell(table, row_arg(table, i, "set_cell"), j, value, "set_cell");
 			return 0;
 		});
 	});
+
+	// ── Brackets: table[row, column] ────────────────────────────
+	//
+	// The row is a number or a slice; the column a number, a name, a slice, or a list of numbers and names. One row and
+	// one column give a cell, as get_cell(); several rows of one column, its values, as get_column(). Any other selection
+	// is a new table, which is not added to the project (subset() and filter() do it): a concordance stays a concordance
+	// with `:` for the columns, and gives a dataset otherwise, since its columns follow from its matches.
+	auto index_row = [row_arg](DataTable &table, const IndexAxis &axis) -> intptr_t {
+		if (axis.index.is<List>()) {
+			throw error("data table: a row is given by its number or a slice; use subset() for a list of rows");
+		}
+		if (!axis.index.is_int()) throw error("data table: a row is given by its number or a slice");
+		return row_arg(table, intptr_t(axis.index.to<int64_t>()), "data table");
+	};
+	auto is_single_column = [](const IndexAxis &axis) -> bool {
+		if (axis.is_slice || axis.index.is<List>()) return false;
+		if (axis.index.is<String>() || (axis.index.is_number() && !axis.index.is_bool())) return true;
+		throw error("data table: columns are given by a number, a name, a slice or a list of names");
+	};
+	auto slice_positions = []<class T>(const IndexAxis &axis, std::vector<T> &positions) {
+		positions.reserve(size_t(axis.count));
+		for (int64_t k = 0; k < axis.count; k++) positions.push_back(T(axis.first + k * axis.step));
+	};
+	rt.add_index<DataTable>(
+		{ "rows", "columns" },
+		"[Index error] a data table takes a row and a column, as in data[1, \"F1\"] or data[:, \"F1\"]",
+		[](DataTable &table, int axis) -> int64_t {
+			table.open();
+			return axis == 0 ? table.row_count() : table.column_count();
+		},
+		[column_arg, read_cell, read_column, index_row, is_single_column, slice_positions]
+		(DataTable &table, std::span<const IndexAxis> at) -> Variant {
+			table.open();
+			std::vector<int> rows;
+			if (at[0].is_slice) slice_positions(at[0], rows);
+			else rows.push_back(int(index_row(table, at[0])));
+
+			if (is_single_column(at[1]))
+			{
+				auto j = column_arg(table, at[1].index, "data table");
+				return at[0].is_slice ? read_column(table, rows, j) : read_cell(table, rows[0], j);
+			}
+
+			auto *conc = table.is<Concordance>() ? dynamic_cast<Concordance *>(&table) : nullptr;
+			if (conc && at[1].is_full) return Variant::make(conc->subset(rows, table.label(), false));
+
+			std::vector<intptr_t> columns;
+			if (at[1].is_slice)
+			{
+				slice_positions(at[1], columns);
+			}
+			else
+			{
+				List names = at[1].index.to<List>();
+				for (intptr_t k = 1; k <= names.size(); k++) columns.push_back(column_arg(table, names.get(k), "data table"));
+			}
+			if (columns.empty()) throw error("data table: no column is selected");
+			if (conc) return Variant::make(conc->select(rows, columns, table.label()));
+			return Variant::make(dynamic_cast<Dataset &>(table).select(rows, columns, table.label()));
+		},
+		[column_arg, write_cell, index_row, is_single_column]
+		(DataTable &table, std::span<const IndexAxis> at, const Variant &value) {
+			table.open();
+			if (at[0].is_slice || !is_single_column(at[1])) {
+				throw error("data table: only one cell can be modified at a time, as in data[1, \"F1\"] = 500");
+			}
+			auto j = column_arg(table, at[1].index, "data table");
+			write_cell(table, index_row(table, at[0]), j, value, "data table");
+		});
+
 	rt.add_function("get_header", [column_arg](Isolate &iso, DataTable &table, const Variant &col) -> String {
 		return guarded(iso, [&] {
 			table.open();
@@ -2499,22 +2589,13 @@ void DataTable::initialize(Runtime &rt)
 		});
 	});
 
-	// A numeric column is an Array (NaN where a value is missing); any other column a List of its cells as strings.
-	rt.add_function("get_column", [column_arg, column_kind](Isolate &iso, DataTable &table, const Variant &col) -> Variant {
-		return guarded(iso, [&]() -> Variant {
+	rt.add_function("get_column", [column_arg, read_column](Isolate &iso, DataTable &table, const Variant &col) -> Variant {
+		return guarded(iso, [&] {
 			table.open();
 			auto j = column_arg(table, col, "get_column");
-			auto nrow = table.row_count();
-			if (column_kind(table, j) == ColumnKind::Numeric)
-			{
-				NumArray result = NumArray::make_1d(nrow);
-				double *d = result.detach();
-				for (intptr_t i = 0; i < nrow; i++) d[i] = table.get_number(i, j);
-				return Variant::make(result);
-			}
-			List items;
-			for (intptr_t i = 0; i < nrow; i++) items.append(Variant::make(table.get_cell(i, j)));
-			return Variant::make(items);
+			std::vector<int> rows(static_cast<size_t>(table.row_count()));
+			std::iota(rows.begin(), rows.end(), 0);
+			return read_column(table, rows, j);
 		});
 	});
 

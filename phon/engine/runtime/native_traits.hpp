@@ -34,6 +34,7 @@
 #include <phon/engine/core/value.hpp>
 #include <phon/engine/core/variant.hpp>
 #include <phon/engine/object/class.hpp>
+#include <phon/engine/object/indexer.hpp>
 #include <phon/engine/types/array.hpp>
 #include <phon/engine/types/list.hpp>
 #include <phon/engine/types/set.hpp>
@@ -88,6 +89,9 @@ void register_typed_native(const char *name, NativeFn fn, Cell *env,
 // Install a generated thunk as the read-only field `name` on foreign class `cls`
 // (the add_field<T> front end below). Throws std::runtime_error on a duplicate name.
 void register_foreign_field(Class *cls, const char *name, NativeFn fn, Cell *env, Class *result);
+
+// In a handler: throw the current exception again as a script error, unless it is already one.
+[[noreturn]] void raise_current_exception(Isolate &iso);
 
 // Register a C++ type as a phon class (architecture §11.2): records `instance_size`, wires the
 // finalizer/clone hooks, and returns the Class. The template add_class<T> below binds
@@ -873,6 +877,46 @@ void register_field(const char *name, F &&f)
 	using Strip = detail::strip_isolate<typename Sig::args>;
 	detail::FieldRegistrar<T, DF, typename Sig::ret, Strip::has_iso, typename Strip::type>::reg(
 	    cls, name, std::forward<F>(f));
+}
+
+// Let scripts use brackets on a class previously registered with add_class<T> (architecture §11.2), with one index per
+// name in `axes` (what the dimension counts, in the plural: {"rows", "columns"}). `usage` is the error for another
+// number of indices. The callables take the object, then:
+//     size(T &, int axis) -> integer                                     the size of a dimension (0-based)
+//     get(T &, std::span<const IndexAxis>) -> Variant                    x[i, j]
+//     set(T &, std::span<const IndexAxis>, const Variant &value)         x[i, j] = value
+// The interpreter resolves the slices, and a C++ exception becomes a script error. A derived class inherits the
+// indexer of its base.
+template<class T, class Size, class Get, class Set>
+void register_index(std::vector<std::string> axes, std::string usage, Size size, Get get, Set set)
+{
+	Class *cls = class_of<T>();
+	if (!cls)
+		throw std::runtime_error("[Registration error] add_index: the class must be registered with add_class<T> first");
+	auto guard = [](Isolate &iso, auto &&f) -> decltype(f()) {
+		try
+		{
+			return f();
+		}
+		catch (...)
+		{
+			raise_current_exception(iso);
+		}
+	};
+	auto object = [](Value v) -> T & { return *box_value<T>(v.as_cell()); };
+	ForeignIndexer ix;
+	ix.axes = std::move(axes);
+	ix.usage = std::move(usage);
+	ix.size = [=](Isolate &iso, Value v, int axis) mutable -> int64_t {
+		return guard(iso, [&]() -> int64_t { return size(object(v), axis); });
+	};
+	ix.get = [=](Isolate &iso, Value v, std::span<const IndexAxis> at) mutable -> Variant {
+		return guard(iso, [&]() -> Variant { return get(object(v), at); });
+	};
+	ix.set = [=](Isolate &iso, Value v, std::span<const IndexAxis> at, const Variant &value) mutable {
+		guard(iso, [&] { set(object(v), at, value); });
+	};
+	set_foreign_indexer(cls, std::move(ix));
 }
 
 // Register the C++ type `T` as a phon class named `name`, deriving from `base` (design
