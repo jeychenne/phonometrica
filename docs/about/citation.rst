@@ -16,6 +16,14 @@ You may also cite the earlier conference paper [EYC2019]_:
    corpora. *Proceedings of the Seoul International Conference on Speech Sciences 2019*, Seoul National University,
    pp. 107–108.
 
+To allow others to reproduce your results, please also mention the version that you used. This manual describes version |release|,
+which can be cited as follows:
+
+   Eychenne, Julien & Léa Courdès-Murphy (2027). *Phonometrica* (version |release|) [Computer software]. Zenodo.
+   https://doi.org/10.5281/zenodo.XXXXXXX
+
+This DOI is the same for all versions and leads to the latest one. The DOI of each version is displayed on the same page.
+
 .. _cite-methods:
 
 Methods

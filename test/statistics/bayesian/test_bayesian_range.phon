@@ -1,19 +1,21 @@
 # =====================================================================
 # test_bayesian_range.phon — the warning of Bayesian mixed models whose
-# random terms have 10 or more variance and correlation parameters in
-# total (fix batch 30).
+# random terms have more variance and correlation parameters in total than
+# was compared with a sampler (fix batch 30).
 #
 # A random term with q correlated effects has q variances and q(q-1)/2
-# correlations. What was compared with a sampler is one term with up to
-# three correlated effects and crossed terms up to (1 + x | s) + (1 | item);
-# the integration over these parameters degrades as they grow in number,
-# whatever terms they come from (see "What to expect of the approximation"
-# in the manual). A model with 10 or more of them in all carries a warning,
-# on one line, that gives the total, names every term (the largest first)
-# with its variances, correlations and effects, says that the results have
-# not been compared with a sampler, and how to write uncorrelated effects
-# (or, if no term has correlations, to drop random terms). It leaves the
-# model well identified. The residual variance does not count.
+# correlations. The integration over these parameters is harder as they grow
+# in number, whatever terms they come from (see "Reliability of the
+# approximation" in the manual). The warning depends on the family
+# (uncompared_random_params in mixed_model.hpp): from 10 parameters in all
+# (one term of four correlated effects), but 17 for Poisson counts, 23 for a
+# binary response and 52 for a Gaussian one, which were compared with Stan
+# below these numbers (test_large_covariance.phon). It takes one
+# line, gives the total, names every term (the largest first) with its
+# variances, correlations and effects, says that the results have not been
+# compared with a sampler, and how to write uncorrelated effects (or, if no
+# term has correlations, to drop random terms). It leaves the model well
+# identified. The residual variance does not count.
 #
 #  1. One term of four correlated effects (10): the warning; without an
 #     intercept, the example splits two slopes; a factor of four levels
@@ -22,19 +24,17 @@
 #     (11), the largest first; ten uncorrelated variances (10).
 #  3. No such warning: one term of three (6), three per speaker and an
 #     intercept per word (7), three and two (9), four effects per speaker
-#     split into uncorrelated terms (6), random intercepts (2), and a
-#     frequentist fit of a term of four.
+#     split into uncorrelated terms (6), random intercepts (2), a
+#     frequentist fit of a term of four, and a Gaussian one (10).
 #  4. A term of five whose posterior reaches correlations of ±1: the
 #     prior of a covariance close to singular (external audit of
 #     2026-12-28), on a design in which the five effects are
-#     exchangeable; and the warning on the precision of the intervals of
-#     the hyperparameters, which this fit has and those of sections 1 to 3
-#     have not.
+#     exchangeable.
 #
 # Data: test/data/bayesian_range/range.tsv (gen_data_bayesian_range.R),
 # 600 rows, 20 speakers crossed with 10 words; symmetric.tsv
-# (gen_data_symmetric_effects.py), 64 rows, for section 4. Gaussian fits,
-# about a second each.
+# (gen_data_symmetric_effects.py), 64 rows, for section 4. Student t fits
+# in sections 1 and 2, a few seconds each, and Gaussian ones.
 # =====================================================================
 
 import stat_assert
@@ -70,40 +70,40 @@ start_section("BAYESIAN MIXED MODELS: TEN OR MORE VARIANCE AND CORRELATION PARAM
 var d = load(resolve_data_path("bayesian_range/range.tsv"))
 
 # ── 1. One term of four correlated effects ───────────────────────────
-var m1 = fit("y ~ x1 + x2 + x3 + (1 + x1 + x2 + x3 | sp)", d, Prior())
+var m1 = fit("y ~ x1 + x2 + x3 + (1 + x1 + x2 + x3 | sp)", d, "student", Prior())
 var w1 = m1.warning
 br_true("one term of four: one warning line", br_lines(w1, MARK) == 1, "warning: '" & w1 & "'")
 br_true("one term of four: the term and its parameters", contains(w1, "The random term (1 + x1 + x2 + x3 | sp) has 10 variance and correlation parameters: 4 variances and 6 correlations of Intercept, x1, x2, x3. Results with 10"), "warning: '" & w1 & "'")
 br_true("one term of four: how to write uncorrelated effects", contains(w1, SPLIT & "(1 | sp) + (0 + x1 | sp)."), "warning: '" & w1 & "'")
 br_true("one term of four: still well identified", m1.well_identified, "well_identified is false")
 
-var m1b = fit("y ~ x1 + x2 + x3 + x4 + (0 + x1 + x2 + x3 + x4 | sp)", d, Prior())
+var m1b = fit("y ~ x1 + x2 + x3 + x4 + (0 + x1 + x2 + x3 + x4 | sp)", d, "student", Prior())
 var w1b = m1b.warning
 br_true("no intercept: the term", contains(w1b, "The random term (0 + x1 + x2 + x3 + x4 | sp) has 10 variance and correlation parameters: 4 variances and 6 correlations of x1, x2, x3, x4."), "warning: '" & w1b & "'")
 br_true("no intercept: the example splits two slopes", contains(w1b, SPLIT & "(0 + x1 | sp) + (0 + x2 | sp)."), "warning: '" & w1b & "'")
 
-var m1c = fit("y ~ task + (1 + task | sp)", d, Prior())
+var m1c = fit("y ~ task + (1 + task | sp)", d, "student", Prior())
 var w1c = m1c.warning
 br_true("factor of four levels: the warning", br_lines(w1c, MARK) == 1, "warning: '" & w1c & "'")
 br_true("factor of four levels: effects named after the levels", contains(w1c, "The random term (1 + task | sp) has 10 variance and correlation parameters: 4 variances and 6 correlations of Intercept, task[b], task[c], task[d]."), "warning: '" & w1c & "'")
 # A factor gives no example: (1 | sp) + (0 + task | sp) is not a model with uncorrelated effects (test_random_terms).
 br_true("factor of four levels: no example in separate terms", not contains(w1c, "as in") and contains(w1c, "Drop the slopes that the design does not call for. The correlations of the effects of a factor can only be dropped by coding its contrasts as numeric columns, each written in a term of its own."), "warning: '" & w1c & "'")
-var m1d = fit("y ~ task + x1 + (1 + task + x1 | sp)", d, Prior())
+var m1d = fit("y ~ task + x1 + (1 + task + x1 | sp)", d, "student", Prior())
 br_true("factor and covariate: the example uses the covariate", contains(m1d.warning, SPLIT & "(1 | sp) + (0 + x1 | sp)."), "warning: '" & m1d.warning & "'")
 
 # ── 2. Several terms ─────────────────────────────────────────────────
-var m2 = fit("y ~ x1 + x2 + (1 + x1 + x2 | sp) + (1 + x1 + x2 | it)", d, Prior())
+var m2 = fit("y ~ x1 + x2 + (1 + x1 + x2 | sp) + (1 + x1 + x2 | it)", d, "student", Prior())
 var w2 = m2.warning
 br_true("two crossed terms of three: one warning line", br_lines(w2, MARK) == 1, "warning: '" & w2 & "'")
 br_true("two crossed terms of three: the total and both terms", contains(w2, "The random terms have 12 variance and correlation parameters in all: 6 in (1 + x1 + x2 | sp), 3 variances and 3 correlations of Intercept, x1, x2; 6 in (1 + x1 + x2 | it), 3 variances and 3 correlations of Intercept, x1, x2. Results with 10"), "warning: '" & w2 & "'")
 br_true("two crossed terms of three: the example uses the first", contains(w2, SPLIT & "(1 | sp) + (0 + x1 | sp)."), "warning: '" & w2 & "'")
 br_true("two crossed terms of three: still well identified", m2.well_identified, "well_identified is false")
 
-var m2b = fit("y ~ x1 + x2 + x3 + (1 | it) + (1 + x1 + x2 + x3 | sp)", d, Prior())
+var m2b = fit("y ~ x1 + x2 + x3 + (1 | it) + (1 + x1 + x2 + x3 | sp)", d, "student", Prior())
 var w2b = m2b.warning
 br_true("a term of four and an intercept: the largest first", contains(w2b, "The random terms have 11 variance and correlation parameters in all: 10 in (1 + x1 + x2 + x3 | sp), 4 variances and 6 correlations of Intercept, x1, x2, x3; 1 in (1 | it), one variance. Results with 10"), "warning: '" & w2b & "'")
 
-var m2c = fit("y ~ x1 + x2 + x3 + x4 + (1 | sp) + (0 + x1 | sp) + (0 + x2 | sp) + (0 + x3 | sp) + (0 + x4 | sp) + (1 | it) + (0 + x1 | it) + (0 + x2 | it) + (0 + x3 | it) + (0 + x4 | it)", d, Prior())
+var m2c = fit("y ~ x1 + x2 + x3 + x4 + (1 | sp) + (0 + x1 | sp) + (0 + x2 | sp) + (0 + x3 | sp) + (0 + x4 | sp) + (1 | it) + (0 + x1 | it) + (0 + x2 | it) + (0 + x3 | it) + (0 + x4 | it)", d, "student", Prior())
 var w2c = m2c.warning
 br_true("ten uncorrelated variances: the warning", br_lines(w2c, MARK) == 1, "warning: '" & w2c & "'")
 br_true("ten uncorrelated variances: the total", contains(w2c, "The random terms have 10 variance and correlation parameters in all: 1 in (1 | sp), one variance; "), "warning: '" & w2c & "'")
@@ -121,6 +121,9 @@ end
 for m in [m1, m1b, m1c, m1d, m2, m2b, m2c] do
     br_true("ten parameters or more, 20 speakers: no warning on the precision of the intervals", not contains(m.warning, IMPRECISE), "warning: '" & m.warning & "'")
 end
+# Compared with Stan for a Gaussian response.
+var mg = fit("y ~ x1 + x2 + x3 + (1 + x1 + x2 + x3 | sp)", d, Prior())
+br_true("Gaussian, one term of four: no warning on the number of parameters", not contains(mg.warning, "variance and correlation parameters"), "warning: '" & mg.warning & "'")
 var mf = fit("y ~ x1 + x2 + x3 + (1 + x1 + x2 + x3 | sp)", d)
 br_true("frequentist, one term of four: no warning on the number of parameters", not contains(mf.warning, "variance and correlation parameters"), "warning: '" & mf.warning & "'")
 
@@ -143,10 +146,10 @@ br_true("frequentist, one term of four: no warning on the number of parameters",
 # (Stan, on the exported program: 0.97 to 0.98, 0.50 to 0.51 and 0.99); over
 # 12 other seeds (PHON_HYPER_SEED) the largest ratio of two SDs is 1.04, the
 # largest gap between two correlations 0.054, and the residual SD stays
-# between 0.99 and 1.01. Fifteen parameters are beyond the range in which the
-# results are compared with a sampler (section 1) and the integration is
-# noisier there, hence the limits of 1.15, 0.15 and 0.10: the test is that of
-# the symmetry, not of the accuracy of a model of this size.
+# between 0.99 and 1.01. Since 2027-01-01, with the points taken from a sample
+# that follows the shape of the posterior, the five SDs are 0.96 to 0.98, the
+# correlations 0.49 to 0.51 and the residual SD 0.99, hence limits of 1.05,
+# 0.05 and 0.03.
 var ds = load(resolve_data_path("bayesian_range/symmetric.tsv"))
 var ps = Prior()
 set_fixed(ps, 0, 3)
@@ -185,13 +188,12 @@ for i, name in m4.hyper_names do
     end
 end
 br_true("exchangeable effects: five SDs and ten correlations", n_sd == 5 and n_cor == 10, to_string(n_sd) & " SDs and " & to_string(n_cor) & " correlations")
-br_true("exchangeable effects: the means of the five SDs agree", sd_hi < 1.15 * sd_lo, "they range from " & to_string(sd_lo) & " to " & to_string(sd_hi))
-br_true("exchangeable effects: the means of the ten correlations agree", cor_hi - cor_lo < 0.15, "they range from " & to_string(cor_lo) & " to " & to_string(cor_hi))
-br_true("exchangeable effects: the residual SD", abs(res_sd - 1.0) < 0.1, "its mean is " & to_string(res_sd))
-# With 15 parameters and 8 speakers, the denser sample ends at its 34,234
-# points with a standard error of 0.47 posterior SD for a bound (effective
-# sample size 802): the fit says so, on one line, beside the warnings on the
-# number of parameters and on the effective sample size of the rule (70 of
-# 1,024).
-br_true("exchangeable effects: the warning on the precision of the intervals", br_lines(m4.warning, IMPRECISE & "0.") == 1, "warning: '" & m4.warning & "'")
-br_true("exchangeable effects: the effective sample size is given", contains(m4.warning, "posterior standard deviations (effective sample size ") and contains(m4.warning, " points)."), "warning: '" & m4.warning & "'")
+br_true("exchangeable effects: the means of the five SDs agree", sd_hi < 1.05 * sd_lo, "they range from " & to_string(sd_lo) & " to " & to_string(sd_hi))
+br_true("exchangeable effects: the means of the ten correlations agree", cor_hi - cor_lo < 0.05, "they range from " & to_string(cor_lo) & " to " & to_string(cor_hi))
+br_true("exchangeable effects: the residual SD", abs(res_sd - 0.99) < 0.03, "its mean is " & to_string(res_sd))
+# With 15 parameters and 8 speakers, the denser sample used to end with a
+# standard error of 0.47 posterior SD for a bound, and the points were worth 70
+# of 1,024: two warnings.
+br_true("exchangeable effects: no warning", m4.warning == "", "warning: '" & m4.warning & "'")
+br_true("exchangeable effects: the points are worth most of their number", m4.integration_ess > 600, "they are worth " & to_string(m4.integration_ess))
+end_section()

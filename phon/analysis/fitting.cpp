@@ -1646,22 +1646,17 @@ static void resolve_random_effect_priors(PriorSpec &priors, const std::vector<Gr
 //
 // A random term with q correlated effects per group has q variances and
 // q(q − 1)/2 correlations, all of them hyperparameters integrated over
-// (inla_hyper_rule in mixed_model.cpp). What was compared with Stan is one
-// random term with up to three correlated effects (two for the negative
-// binomial, beta and Student t families), and crossed terms up to
-// (1 + x | s) + (1 | item) (the manual's "What to expect of the
-// approximation"). The integration degrades as the hyperparameters grow in
-// number, whatever terms they come from: its effective sample size falls
-// (on simulated data of 2,000 rows, a Gaussian model kept 55 % of its points
-// with three correlated effects, 31 % with four or with two crossed terms of
-// three, 14 % with five, 6 % with ten), and a non-Gaussian fit grows from
-// seconds to minutes (binomial: 12 s with three, 56 s with six, 433 s with
-// ten, with an effective sample size of 1). Hence a rule on the total (fix
-// batch 30b, the author's decision): 10 or more variance and correlation
+// (inla_hyper_rule in mixed_model.cpp). The integration degraded as they grew
+// in number, whatever terms they came from, and results with many of them had
+// not been compared with Stan: hence a warning, by a rule on their total (fix
+// batch 30b, the author's decision), 10 or more variance and correlation
 // parameters in the random terms, as many as one term of four correlated
-// effects. The residual variance and the parameters of the family do not
-// count.
-static constexpr intptr_t RANGE_WARN_PARAMS = 10;
+// effects. Since 2027-01-01 the integration follows the shape of the posterior
+// from 10 hyperparameters on (SHAPED_FROM in mixed_model.cpp), and the results
+// of the Gaussian, binomial and Poisson families have been compared with Stan
+// well beyond that: the limit now depends on the family
+// (uncompared_random_params). The residual variance and the parameters of the
+// family do not count.
 
 // Random terms with the same grouping factor must not share a direction. If a
 // combination of the columns of one term equals, in every row, a combination
@@ -1795,11 +1790,11 @@ static void check_random_terms(const Formula &formula, const std::vector<Groupin
 }
 
 // The warning of a Bayesian mixed model whose random terms have
-// RANGE_WARN_PARAMS or more variance and correlation parameters in total, or
-// an empty string. One line (the summary prints a warning per line). Every
+// more variance and correlation parameters in total than those of its family
+// that were compared with a sampler, or an empty string. One line (the summary prints a warning per line). Every
 // term is named, the largest first, with its variances, correlations and
 // effects.
-static String bayesian_range_warning(const Formula &formula, const std::vector<GroupingInfo> &groups)
+static String bayesian_range_warning(const Formula &formula, const std::vector<GroupingInfo> &groups, const String &family)
 {
 	const size_t G = std::min(groups.size(), (size_t) formula.random.size());
 	intptr_t total = 0;
@@ -1809,7 +1804,8 @@ static String bayesian_range_warning(const Formula &formula, const std::vector<G
 		total += groups[g].nterms * (groups[g].nterms + 1) / 2;
 		order.push_back(g);
 	}
-	if (total < RANGE_WARN_PARAMS) return String();
+	const intptr_t limit = uncompared_random_params(family);
+	if (total < limit) return String();
 	std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return groups[a].nterms > groups[b].nterms; });
 
 	auto count = [](intptr_t k, const char *one, const char *many) {
@@ -1866,7 +1862,7 @@ static String bayesian_range_warning(const Formula &formula, const std::vector<G
 	}
 	std::string msg = G == 1 ? parts : "The random terms have " + std::to_string(total) +
 	                                   " variance and correlation parameters in all: " + parts;
-	msg += ". Results with " + std::to_string(RANGE_WARN_PARAMS) + " or more variance and correlation parameters in the "
+	msg += ". Results with " + std::to_string(limit) + " or more variance and correlation parameters in the "
 	       "random terms have not been compared with a sampler: if a conclusion rests on them, confirm them with one (brms, "
 	       "for instance). ";
 	if (!example.empty())
@@ -3591,7 +3587,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		went_through_mixed_model = true;
 		if (priors)
 		{
-			for (const String &w : {bayesian_range_warning(formula, groups),
+			for (const String &w : {bayesian_range_warning(formula, groups, model.family),
 			                        user_priors_at_zero_warning(groups, *priors, dm.nobs, false)})
 			{
 				if (w.empty()) continue;

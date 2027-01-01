@@ -276,6 +276,8 @@ int main(int argc, char **argv)
 		check(std::isfinite(m1.log_marginal) && m1.log_marginal == m2.log_marginal && m1.log_marginal_se >= 0
 		      && m1.log_marginal_se == m2.log_marginal_se,
 		      std::string(cases[i].formula) + ": the same log marginal likelihood and Monte Carlo error");
+		check(m1.mcse_loo == m2.mcse_loo || (std::isnan(m1.mcse_loo) && std::isnan(m2.mcse_loo)),
+		      std::string(cases[i].formula) + ": the same Monte Carlo error of LOO-IC");
 		// Fix batches 25 and 25b: WAIC and LOO without draws (flagged observations, no Pareto k) but for Gaussian,
 		// binomial and Poisson models without random effects or smooths, and GAMs whose coefficients are far from
 		// normal, and binomial, Poisson and negative binomial models with several random terms, or with one and

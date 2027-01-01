@@ -128,7 +128,7 @@ Models
 .. function:: fit(formula, data [, family] [, options as Table])
               fit(formula, data [, family], prior)
 
-Fits a model and returns a ``Model``, whose content is described in :ref:`model-fields`. The formula follows the syntax of R (see :ref:`stat-formulas`), and ``data`` is a dataset or a concordance. With a ``prior``, the model is
+Fits a model and returns a ``Model``, whose content is described in :ref:`model-fields`. The formula follows the syntax of R (see :ref:`stat-formulas`); a name that contains spaces or parentheses must be written between single quotes, as in ``"'log(Duration)' ~ Vowel"``. ``data`` is a dataset or a concordance. With a ``prior``, the model is
 :ref:`Bayesian <scripting-bayesian>`.
 
 .. list-table:: Families
@@ -588,7 +588,7 @@ The default priors are calculated from the data and described in :ref:`stat-prio
 All the priors are expressed on the scale of the link, i.e. in the unit of the response for a Gaussian or Student *t* model, and in log-odds or logarithms for the others. The field ``prior_warning`` contains a message if a prior seems to be
 :ref:`on the wrong scale <prior-scale-mismatch>`.
 
-The method is approximate. Its limits are described in :ref:`bayesian-range`: in particular, models with many correlated random effects can be slow, and their results should be confirmed with a sampler. :func:`export_r` writes a script that refits a model with Stan for this purpose.
+The method is approximate. Its limits are described in :ref:`bayesian-range`: in particular, models with many correlated random effects can be slow, and some of them should be confirmed with a sampler. :func:`export_r` writes a script that refits a model with Stan for this purpose.
 
 .. function:: Prior()
 
@@ -828,6 +828,8 @@ Bayesian criteria
      - WAIC, its effective number of parameters and its standard error
    * - ``loo_ic``, ``p_loo``, ``se_loo``
      - The same for LOO-IC
+   * - ``mcse_loo``
+     - Monte Carlo error of LOO-IC (0 if there was no sampling). It is not known for some GAMs, nor for models saved with an older version.
    * - ``lppd``
      - Log pointwise predictive density
    * - ``log_marginal``, ``log_marginal_se``

@@ -409,6 +409,18 @@ bool waic_loo_one_re_term(Model &model, const std::vector<double> &w, const std:
                           std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,
                           const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y, const OneReTerm &re, int threads);
 
+// The number of variance and correlation parameters of the random terms from
+// which the results of a Bayesian mixed model have not been compared with a
+// sampler: fit() warns about such models, and so do the scripts that refit
+// them with Stan. Compared with Stan: 51 of them for a Gaussian response
+// (chapters 6 and 7 of Sonderegger et al. 2025, and test_large_covariance.phon,
+// with 11 to 46), 22 for a binary response and 16 for Poisson counts (10 to 22,
+// same test); for the other families, terms of two or three effects.
+inline intptr_t uncompared_random_params(const String &family)
+{
+	return family == "gaussian" ? 52 : family == "binomial" ? 23 : family == "poisson" ? 17 : 10;
+}
+
 bool waic_loo_from_moments(Model &model, const std::vector<double> &w, std::vector<Eigen::VectorXd> eta_mean,
                            std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,
                            const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y);

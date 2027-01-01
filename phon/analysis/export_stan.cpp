@@ -116,7 +116,7 @@
  * Stored for a term: sd(<column>|<group>) for each column, then cor(<column_j>,<column_i>|<group>) for the pairs      *
  * (0,1), (0,2), (1,2), ..., of D, on their natural scale; the bounds of a correlation on the scale of Fisher's z,    *
  * mapped back (mixed_hyper_items). The normal fallback (mixed_fallback()) stores no correlation at all. fit() warns   *
- * from MANY_RE_PARAMS variance and correlation parameters on (bayesian_range_warning() in fitting.cpp).              *
+ * from uncompared_random_params() variance and correlation parameters on (bayesian_range_warning() in fitting.cpp).   *
  *                                                                                                                     *
  * Smooth terms (step 5; checked 2026-12-22 in "Bayesian GAMs" of regression.cpp). A GAM has the design X = [X_p X_1   *
  * X_2 ...], K parametric columns with the prior of beta above and the columns of each smooth (fit() refuses smooths   *
@@ -400,11 +400,8 @@ bool mixed_mode_alone(const Model &m)
 	return m.has_random_effects() && !mixed_fallback(m) && m.integration_points == 1;
 }
 
-// The number of variance and correlation parameters of the random terms from
-// which fit() warns that the results have not been compared with a sampler:
-// RANGE_WARN_PARAMS and bayesian_range_warning() in fitting.cpp.
-constexpr intptr_t MANY_RE_PARAMS = 10;
-
+// The number of variance and correlation parameters of the random terms, which
+// uncompared_random_params() limits (bayesian_range_warning() in fitting.cpp).
 intptr_t re_param_count(const Model &m)
 {
 	intptr_t n = 0;
@@ -2203,9 +2200,9 @@ StanModel make_stan_model(const Plan &plan, const std::string &id, const std::st
 			sm.notes.push_back("Some summaries of the hyperparameters are missing from Phonometrica's fit: they are "
 			                   "shown as NA.");
 		const intptr_t n_re = re_param_count(m);
-		if (n_re >= MANY_RE_PARAMS)
+		if (n_re >= uncompared_random_params(m.family))
 			sm.notes.push_back("The random terms of this model have " + fmt_int(n_re) + " variance and correlation parameters. "
-			                   "Phonometrica warns about fits with " + fmt_int(MANY_RE_PARAMS) + " or more, since such "
+			                   "Phonometrica warns about fits of this family with " + fmt_int(uncompared_random_params(m.family)) + " or more, since such "
 			                   "results have not been compared with a sampler: rely on Stan's summaries where the two "
 			                   "programs differ.");
 		const std::string warning = warnings_without_range(m.fit_warning);
@@ -3349,7 +3346,7 @@ std::string stan_readme_section(const Export &ex, bool comparison)
 			mixed_dispersion = mixed_dispersion || f == Fam::NegBin || f == Fam::Beta || f == Fam::Student;
 			mixed_fb = mixed_fb || mixed_fallback(m) || mixed_mode_alone(m);
 			multi = multi || has_multi_terms(m);
-			many = many || re_param_count(m) >= MANY_RE_PARAMS;
+			many = many || re_param_count(m) >= uncompared_random_params(m.family);
 			continue;
 		}
 		if (m.has_smooth_terms())
@@ -3494,9 +3491,12 @@ std::string stan_readme_section(const Export &ex, bool comparison)
 				       "the effects of a and b. With few levels, the posterior of a correlation stays close to its prior "
 				       "and spreads over most of the range from -1 to 1: compare its bounds, not its mean alone.";
 			if (many)
-				par += " Phonometrica's results for models whose random terms have " + fmt_int(MANY_RE_PARAMS) +
-				       " or more variance and correlation parameters have not been compared with a sampler: for such a "
-				       "model, rely on Stan's summaries where the two programs differ.";
+				par += " Phonometrica's results for models with many variance and correlation parameters in their random terms ("
+				       + fmt_int(uncompared_random_params("gaussian")) + " or more for a Gaussian response, "
+				       + fmt_int(uncompared_random_params("binomial")) + " for a binary response, "
+				       + fmt_int(uncompared_random_params("poisson")) + " for Poisson counts, "
+				       + fmt_int(uncompared_random_params("student")) + " for the other families) have not been compared with "
+				       "a sampler: for such a model, rely on Stan's summaries where the two programs differ.";
 			out += wrap_text(par) + "\n";
 		}
 		if (gam)

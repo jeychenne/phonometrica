@@ -239,6 +239,15 @@ int main(int argc, char **argv)
 		r = stats::bayesian_compare({&no_se, models[1]});
 		check(std::isfinite(r.pairs[0].delta_loo) && std::isnan(r.pairs[0].se_loo_diff) && std::isnan(r.pairs[0].se_diff),
 		      "a model without the SE of its criteria: the SE of the difference is not 0");
+		// The Monte Carlo error of LOO-IC: a note where it is not negligible beside the SE of the difference.
+		stats::Model noisy = *models[0];
+		noisy.mcse_loo = 0.0;
+		r = stats::bayesian_compare({&noisy, models[1]});
+		check(!contains(r.notes, "The Monte Carlo error of the \u0394LOO-IC"), "no Monte Carlo error: no note");
+		noisy.mcse_loo = 10.0 * std::max(r.pairs[0].se_loo_diff, 1.0);
+		r = stats::bayesian_compare({&noisy, models[1]});
+		check(contains(r.notes, "The Monte Carlo error of the \u0394LOO-IC of 1 vs 2 (SE "), "a large Monte Carlo error: a note");
+		check(std::string(stats::format_loo_diagnostics(noisy).data()).find("Monte Carlo SE of LOO-IC: ") == 0, "and a line in the summary");
 		stats::Model mixed = *models[0];
 		mixed.pareto_k = Array<double>();
 		mixed.loo_flagged = Array<double>(mixed.nobs, 0.0);

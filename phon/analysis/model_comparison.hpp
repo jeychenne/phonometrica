@@ -219,6 +219,11 @@ struct WaicRow
 };
 
 
+// The Monte Carlo standard error of LOO-IC (Model::mcse_loo) from which the
+// summaries of a model show it.
+inline constexpr double LOO_ERROR_SHOWN = 0.5;
+
+
 // One pairwise comparison (WAIC, LOO and Bayes factor). Model a is the one
 // that comes first in the caller's vector, whatever the order of the rows, so
 // that "a vs b" follows the order of the arguments (audit A6-F1).

@@ -7456,6 +7456,9 @@ struct HyperRuleOutput
 	intptr_t n_failed = 0;                   // points that could not be evaluated
 	intptr_t n_failed_bulk = 0;              // of which within ~3 SDs of the mode (½|z|² ≤ 5)
 	double ess = std::numeric_limits<double>::quiet_NaN();   // sampling rule: effective sample size
+	// The effective size of the sample that the points were taken from (see
+	// SHAPED_FROM); infinite for points drawn directly.
+	double source_ess = std::numeric_limits<double>::infinity();
 	double nlp_star = 0;                     // −log p̃(θ* | y) + const, the reference of the weights
 	bool open = false;                       // more than 1 % of the mass beyond the range (hyper_tail_mass)
 	intptr_t n_expected = 0;                 // points that the effective sample size is judged against (0: n_points)
@@ -7583,6 +7586,16 @@ static Eigen::MatrixXd hyper_rule_transform(const Eigen::MatrixXd &H, const Eige
 		T(j, nf + (intptr_t) a) = 1.0 / std::sqrt(hjj);
 	}
 	return T;
+}
+
+// PHON_DIAG_GRID (any value but empty or 0): what the rule did, on stderr.
+static bool diag_grid_on()
+{
+	static const bool on = []() {
+		const char *e = std::getenv("PHON_DIAG_GRID");
+		return e && e[0] && e[0] != '0';
+	}();
+	return on;
 }
 
 // Seeds of the sampling rule; PHON_HYPER_SEED (undocumented) changes them,
@@ -7762,6 +7775,51 @@ constexpr double DENSE_WARN_ERROR = 0.20;
 constexpr double DENSE_NANOSECONDS = 4e9;
 constexpr int KERNEL_DF = 5;
 constexpr double KERNEL_BANDWIDTH = 1.3;
+
+// The rule in many dimensions (SHAPED_FROM hyperparameters or more: a term with
+// 4 correlated effects has 10 by itself).
+//
+// The sampling rule above draws from the normal approximation at the mode, and
+// its kernels from the points it finds: in many dimensions nearly all the
+// weight goes to a few of them. With 9 correlated effects of 16 subjects (52
+// hyperparameters), 1,024 points were worth 20 to 130 depending on the seed,
+// and the denser sample 5 of 9,681: the SDs and the correlations of the random
+// effects were off by 0.4 posterior SD (root mean square), LOO-IC by 4, and the
+// log marginal likelihood had an infinite standard error.
+//
+// Here the target alone, which costs little, first gives the shape of the
+// posterior (ShapedProposal), and the points come last:
+//
+// 1. Rounds of SHAPED_ROUND + SHAPED_ROUND_EACH d draws, from the normal
+//    approximation at first, then from the shape of all the draws so far,
+//    weighted against the mixture of the proposals they come from. Where these
+//    weights are worth fewer than 6 d draws, they are raised to the power that
+//    gives this number: the proposal then moves towards the posterior by steps.
+//    The rounds end when a draw of the last one is worth SHAPED_EFFICIENCY of a
+//    draw of the posterior.
+// 2. A sample from the last proposal alone. It gives the integral of the log
+//    marginal likelihood, with its standard error, and the summaries of the
+//    hyperparameters, and grows like the denser sample above, with more
+//    computing time allowed (SHAPED_NANOSECONDS). The draws of the
+//    rounds are left out: a proposal that follows its own draws goes where they
+//    found much weight, which makes the integral too low (by 0.3 to 0.9 with 47
+//    and 52 hyperparameters). Where the ratios of the sample have a tail too
+//    heavy for an error to be estimated (Pareto k above 0.7), the sample gives
+//    a new proposal, from which another one is drawn (SHAPED_REPEATS times at
+//    most).
+// 3. N points of this sample, by systematic resampling: the points of the rule,
+//    at which the moments are calculated, all with about the same weight.
+//
+// Against a sample of 200,000 draws, over 6 seeds, the means of the
+// hyperparameters are off by 0.03 posterior SD and the integral by 0.01 to
+// 0.03 with 11 to 52 hyperparameters, for 5,000 to 35,000 evaluations of the
+// target in all.
+constexpr intptr_t SHAPED_FROM = 10;
+constexpr intptr_t SHAPED_ROUND = 256, SHAPED_ROUND_EACH = 32;
+constexpr int SHAPED_ROUNDS_MIN = 3, SHAPED_ROUNDS_MAX = 15;
+constexpr double SHAPED_EFFICIENCY = 0.25;
+constexpr double SHAPED_NANOSECONDS = 2e10;
+constexpr int SHAPED_REPEATS = 2;
 
 static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::VectorXd &theta_star,
                                        const Eigen::MatrixXd &T, const Box *box, intptr_t p)
@@ -8207,6 +8265,226 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			if (count.open) out.open = true;
 		}
 		out.seconds_axes = seconds(t_axes, Clock::now());
+		// The points of the rule (the grid points at ths, those with in_box 0
+		// left out), by batches on the threads of the rule, and the points of a
+		// batch then taken in their order, as a loop over them would
+		// (hyper_rule_batch): take(k, point, log target) for each that has one,
+		// lost(k) for the others.
+		auto evaluate_points = [&](const std::vector<Eigen::VectorXd> &ths, const std::vector<char> &in_box, auto &&take, auto &&lost) {
+			const intptr_t count = (intptr_t) ths.size();
+			std::vector<GridPointResult> batch_res;
+			for (intptr_t k0 = 0; k0 < count; k0 += batch)
+			{
+				const intptr_t k1 = std::min(count, k0 + batch);
+				const auto t_batch = Clock::now();
+				batch_res.assign((size_t) (k1 - k0), GridPointResult());
+				each(k1 - k0, [&](const HyperRuleEval::Lane &lane, intptr_t i) {
+					const size_t k = (size_t) (k0 + i);
+					if (in_box[k]) batch_res[(size_t) i] = lane.point(ths[k], nullptr);
+				});
+				const auto t_collect = Clock::now();
+				out.seconds_points += seconds(t_batch, t_collect);
+				for (intptr_t k = k0; k < k1; k++)
+				{
+					if (!in_box[(size_t) k]) continue;
+					GridPointResult r = std::move(batch_res[(size_t) (k - k0)]);
+					out.n_eval++;
+					const double lp = rel(r);
+					if (std::isfinite(lp)) take((size_t) k, std::move(r), lp);
+					else lost((size_t) k);
+				}
+				out.seconds_collect += seconds(t_collect, Clock::now());
+			}
+		};
+
+		// ── Many dimensions: the shape of the posterior first ───
+		// (See SHAPED_FROM above.)
+		ShapedProposal shape;
+		if (d >= SHAPED_FROM && shape.from_normal(theta_star, T * T.transpose()))
+		{
+			const auto t_shape = Clock::now();
+			const intptr_t round = SHAPED_ROUND + SHAPED_ROUND_EACH * d;
+			NormalStream normal(hyper_rule_seed() + 4u);
+			auto for_each = [&](intptr_t count, auto &&f) { for_each_index(ev.threads, count, f); };
+			// `count` draws of the last proposal that have a density, added to x
+			// with the log of their target.
+			auto draw = [&](intptr_t count, std::vector<Eigen::VectorXd> &x, std::vector<double> &lp) {
+				std::vector<Eigen::VectorXd> th((size_t) count);
+				for (auto &v : th) v = shape.draw(normal);
+				std::vector<double> lf((size_t) count, -inf);
+				std::vector<char> use((size_t) count);
+				for (size_t k = 0; k < th.size(); k++) use[k] = th[k].allFinite() && inside(th[k]) ? 1 : 0;
+				each(count, [&](const HyperRuleEval::Lane &lane, intptr_t k) {
+					if (!use[(size_t) k]) return;
+					const double f = lane.target(th[(size_t) k]);
+					if (objective_valid(f)) lf[(size_t) k] = nlp0 - f;
+				});
+				for (size_t k = 0; k < th.size(); k++)
+				{
+					out.n_eval += use[k];
+					if (!std::isfinite(lf[k])) continue;
+					x.push_back(std::move(th[k]));
+					lp.push_back(lf[k]);
+				}
+			};
+			// The effective size of weights given by their logs, raised to a power.
+			auto size_of = [&](const std::vector<double> &lw, size_t from, double power) {
+				double top = -inf, sum = 0, squares = 0;
+				for (size_t k = from; k < lw.size(); k++) top = std::max(top, lw[k]);
+				for (size_t k = from; k < lw.size(); k++)
+				{
+					const double v = std::exp(power * (lw[k] - top));
+					sum += v;
+					squares += v * v;
+				}
+				return squares > 0 ? sum * sum / squares : 0.0;
+			};
+
+			// 1. The rounds.
+			bool ok = true;
+			// The draws that the sample may take: as many as the rounds at least, and 8 rounds.
+			intptr_t most = std::max(std::min<intptr_t>((intptr_t) (SHAPED_NANOSECONDS / std::max(ev.cost, 1.0)), DENSE_MOST * N), 8 * round);
+			{
+				std::vector<Eigen::VectorXd> x;
+				std::vector<double> lp;
+				std::vector<ShapedProposal> from;
+				std::vector<std::vector<double>> lq;   // the log density of each proposal at the draws
+				double efficiency = 0;
+				int r = 0;
+				while (ok && r < SHAPED_ROUNDS_MAX && (r < SHAPED_ROUNDS_MIN || efficiency < SHAPED_EFFICIENCY))
+				{
+					const size_t first = x.size();
+					draw(round, x, lp);
+					from.push_back(shape);
+					lq.emplace_back();
+					for (size_t j = 0; j < from.size(); j++)
+					{
+						const size_t known = lq[j].size();
+						lq[j].resize(x.size());
+						for_each((intptr_t) (x.size() - known), [&](intptr_t i) {
+							lq[j][known + (size_t) i] = from[j].log_density(x[known + (size_t) i]);
+						});
+					}
+					std::vector<double> own(x.size()), lw(x.size());
+					for (size_t k = 0; k < x.size(); k++)
+					{
+						own[k] = lp[k] - lq.back()[k];
+						double top = -inf, sum = 0;
+						for (const auto &l : lq) top = std::max(top, l[k]);
+						for (const auto &l : lq) sum += std::exp(l[k] - top);
+						lw[k] = lp[k] - top - std::log(sum);
+					}
+					efficiency = x.size() > first ? size_of(own, first, 1.0) / (double) round : 0.0;
+					const double least = std::min(6.0 * (double) d, 0.5 * (double) x.size());
+					double power = 1.0;
+					if (size_of(lw, 0, 1.0) < least)
+					{
+						double lo = 0.0, hi = 1.0;
+						for (int i = 0; i < 30; i++)
+						{
+							power = 0.5 * (lo + hi);
+							(size_of(lw, 0, power) > least ? lo : hi) = power;
+						}
+						power = lo;
+					}
+					double top = -inf;
+					for (double v : lw) top = std::max(top, v);
+					for (double &v : lw) v = std::exp(power * (v - top));
+					ok = x.size() > (size_t) d && shape.from_sample(x, lw, for_each);
+					r++;
+					most = std::max(most, round * r);
+					if (diag_grid_on())
+						std::fprintf(stderr, "PHON_DIAG_GRID shape, round %d: %ld draws, efficiency %.3f, power %.3f\n", r,
+						             (long) x.size(), efficiency, power);
+				}
+			}
+
+			// 2. The sample.
+			std::vector<Eigen::VectorXd> x, z;
+			std::vector<double> lp, lr;
+			intptr_t drawn = 0;
+			auto &ds = out.dense;
+			const Eigen::PartialPivLU<Eigen::MatrixXd> lu(T);
+			ImportanceMean im;
+			bool again = false;
+			int repeats = 0;
+			while (ok)
+			{
+				if (again)
+				{
+					// The sample becomes one more round, much larger than the others.
+					again = false;
+					ok = shape.from_sample(x, ds.w, for_each);
+					x.clear(), z.clear(), lp.clear(), lr.clear();
+					drawn = 0;
+					if (!ok) break;
+				}
+				const intptr_t count = drawn > 0 ? drawn : 4 * round;
+				draw(count, x, lp);
+				drawn += count;
+				if (x.size() < 2) { ok = false; break; }
+				const size_t known = lr.size();
+				lr.resize(x.size());
+				z.resize(x.size());
+				for_each((intptr_t) (x.size() - known), [&](intptr_t i) {
+					const size_t k = known + (size_t) i;
+					lr[k] = lp[k] - shape.log_density(x[k]);
+					z[k] = lu.solve(x[k] - theta_star);
+				});
+				double top = -inf, total = 0, squares = 0;
+				for (double v : lr) top = std::max(top, v);
+				ds.w.resize(x.size());
+				for (size_t k = 0; k < x.size(); k++) total += ds.w[k] = std::exp(lr[k] - top);
+				// Truncated as the weights of the rule (finish_hyper_rule).
+				const double cap = total / std::sqrt((double) drawn);
+				total = 0;
+				for (double &v : ds.w) total += v = std::min(v, cap);
+				for (double &v : ds.w) { v /= total; squares += v * v; }
+				ds.ess = 1.0 / squares;
+				ds.drawn = drawn;
+				ds.error = dense_error(z, ds.w);
+				// Four times as many draws where the fit would carry a warning, or nearly.
+				const intptr_t limit = ds.error > 0.75 * DENSE_WARN_ERROR ? 4 * most : most;
+				if (ds.error > DENSE_ERROR && 2 * drawn <= limit) continue;
+				im = importance_log_mean(lr, drawn);
+				if (std::isfinite(im.se) || repeats == SHAPED_REPEATS) break;
+				again = true;
+				repeats++;
+			}
+			out.seconds_dense = seconds(t_shape, Clock::now());
+			if (ok)
+			{
+				out.log_integral = im.log_mean;
+				out.log_integral_se = im.se;
+				out.log_integral_k = im.k;
+
+				// 3. The points: each draw once, with the number of times it is taken.
+				std::vector<Eigen::VectorXd> ths;
+				std::vector<double> times;
+				double at = (((double) normal.rng() + 0.5) / 4294967296.0) / (double) N, sum = 0;
+				for (size_t k = 0; k < x.size(); k++)
+				{
+					sum += ds.w[k];
+					double taken = 0;
+					for (; at < sum; at += 1.0 / (double) N) taken += 1.0;
+					if (taken > 0) { ths.push_back(x[k]); times.push_back(taken); }
+				}
+				evaluate_points(ths, std::vector<char>(ths.size(), 1), [&](size_t k, GridPointResult &&r, double) {
+					keep(ths[k], std::move(r));
+					log_w.push_back(std::log(times[k]));
+				}, [&](size_t) { out.n_failed++; out.n_failed_bulk++; });
+				out.n_points = N;
+				ds.theta = std::move(x);
+				ds.z = std::move(z);
+				finish_hyper_rule(out, log_w);
+				// The points are as good as both their number and the sample they come from.
+				out.source_ess = ds.ess;
+				out.ess = 1.0 / (1.0 / out.ess + 1.0 / out.source_ess);
+				return out;
+			}
+			out.dense = HyperRuleOutput::Dense();
+		}
+
 		std::vector<Eigen::VectorXd> zs = axis_latin_hypercube(axes, n_a, hyper_rule_seed());
 		{
 			NormalStream normal(hyper_rule_seed() + 1u);
@@ -8226,9 +8504,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			return (1.0 - T_SHARE) * q_axes + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
 		};
 		// The points: each one is evaluated on its own (no neighbour: the same
-		// start for all), by batches on the threads of the rule, and the
-		// points of a batch are then taken in their order, as a loop over
-		// them would (hyper_rule_batch).
+		// start for all).
 		std::vector<Eigen::VectorXd> ths((size_t) N);
 		std::vector<char> in_box((size_t) N);
 		for (intptr_t k = 0; k < N; k++)
@@ -8236,43 +8512,19 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			ths[(size_t) k] = theta_star + T * zs[(size_t) k];
 			in_box[(size_t) k] = inside(ths[(size_t) k]) ? 1 : 0;
 		}
-		std::vector<GridPointResult> batch_res;
-		for (intptr_t k0 = 0; k0 < N; k0 += batch)
-		{
-			const intptr_t k1 = std::min(N, k0 + batch);
-			const auto t_batch = Clock::now();
-			batch_res.assign((size_t) (k1 - k0), GridPointResult());
-			each(k1 - k0, [&](const HyperRuleEval::Lane &lane, intptr_t i) {
-				const size_t k = (size_t) (k0 + i);
-				if (in_box[k]) batch_res[(size_t) i] = lane.point(ths[k], nullptr);
-			});
-			const auto t_collect = Clock::now();
-			out.seconds_points += seconds(t_batch, t_collect);
-			for (intptr_t k = k0; k < k1; k++)
-			{
-				if (!in_box[(size_t) k]) continue;
-				const Eigen::VectorXd &z = zs[(size_t) k];
-				const Eigen::VectorXd &th = ths[(size_t) k];
-				GridPointResult r = std::move(batch_res[(size_t) (k - k0)]);
-				out.n_eval++;
-				const double lp = rel(r);
-				if (!std::isfinite(lp))
-				{
-					out.n_failed++;
-					if (bulk(z)) out.n_failed_bulk++;
-					continue;
-				}
-				const double q = proposal(z);
-				if (!(q > 0)) continue;
-				keep(th, std::move(r));
-				log_w.push_back(lp - std::log(q));
-				at_z.push_back(z);
-				at_lp.push_back(lp);
-				at_lq.push_back(std::log(q));
-			}
-			out.seconds_collect += seconds(t_collect, Clock::now());
-		}
-		batch_res = std::vector<GridPointResult>();
+		evaluate_points(ths, in_box, [&](size_t k, GridPointResult &&r, double lp) {
+			const Eigen::VectorXd &z = zs[k];
+			const double q = proposal(z);
+			if (!(q > 0)) return;
+			keep(ths[k], std::move(r));
+			log_w.push_back(lp - std::log(q));
+			at_z.push_back(z);
+			at_lp.push_back(lp);
+			at_lq.push_back(std::log(q));
+		}, [&](size_t k) {
+			out.n_failed++;
+			if (bulk(zs[k])) out.n_failed_bulk++;
+		});
 		out.n_points = N;
 		// The integral (see "The log marginal likelihood" above): the N points
 		// of the rule and M = N/2 more, drawn for it alone from a multivariate t
@@ -9456,9 +9708,10 @@ static void compute_grid_waic(
 // with 3 or 4 rows per level, and by 0.65 per 2,000 rows with 20), β over the
 // rule of degree 5 with the correction ψ, and θ weighted by w_k e^{c_k}, the
 // posterior of θ corrected as the log marginal likelihood is (see GroupPass;
-// the summaries of the fit keep w_k). Crossed factors, slopes with several
-// grouping factors and the Gaussian family keep the cavity (exact for a
-// Gaussian response).
+// the summaries of the fit keep w_k). The Gaussian family keeps the cavity,
+// which is exact there. Models with several random terms, or with one of
+// SAMPLED_NODES_FROM effects or more, have their values from the draws of
+// TermPass, and come here only where these could not be made.
 //
 // If a row is sensitive to β, the values of every row come from weighted
 // draws of (β, θ) instead, still with the random effects integrated over (see
@@ -9650,11 +9903,120 @@ struct EtaLoglik
 // at θ_k; nothing else changes. Checked against quadrature over (β, u, θ):
 // errors of −0.03 to −0.52 become ±0.006 (audit A6, B25 hand-over).
 
+// With SAMPLED_NODES_FROM effects or more, a product rule has too few nodes per
+// effect, or too many in all: 3 per effect until 2027-01-01 (81 with 4 effects,
+// 19,683 with 9), at 0 and ±1.73. That is not far enough for the integrals
+// without one row: on a binary and a Poisson model with 4 and 5 effects per
+// subject (30 rows per subject), LOO-IC was 4 to 5 too low against Stan, and
+// 0.5 too low or right with 5 nodes per effect, for 2 to 6 times the time. The
+// nodes are now drawn from a multivariate t with NODE_DF degrees of freedom:
+//
+// - where a value is wanted at a point (the corrections c_k), SAMPLED_NODES of
+//   them, always the same, transformed so that they integrate polynomials of
+//   degree 3 exactly (calibrate): they come in pairs ±x, and their weighted
+//   covariance is I;
+// - for the weighted draws of the posterior (GroupPass::sample,
+//   TermPass::sample), DRAW_NODES of them, new ones for each level of each
+//   draw. The estimates of the integrals are then unbiased, and a weight that
+//   is the product of independent unbiased estimates leaves the weighted sums
+//   right whatever the number of nodes (importance sampling with an estimated
+//   likelihood): few nodes only make the weights vary more. So do the ratios
+//   of the integral without a row to the whole one, which come from the same
+//   nodes, and the whole one cancels out in the product. On the two models, LOO-IC
+//   is then within 0.4 of Stan and the same within 0.1 with 32 to 256 nodes.
+static constexpr intptr_t SAMPLED_NODES_FROM = 4;
+static constexpr intptr_t SAMPLED_NODES = 256, DRAW_NODES = 64;
+static constexpr int NODE_DF = 8;
+static constexpr std::uint32_t NODE_SEED = 20270101u;
+
+// `count` nodes (an even number) for ∫ f(x) φ(x) dx in q dimensions, one per
+// column of U, and the logs of their weights.
+static void sampled_nodes(intptr_t q, intptr_t count, bool calibrate, std::uint32_t seed, Eigen::MatrixXd &U,
+                          std::vector<double> &lgw)
+{
+	NormalStream normal(seed);
+	const double d = (double) q, nu = (double) NODE_DF;
+	// log φ(0) − log t_ν(0) − log count.
+	const double base = -0.5 * d * std::log(2.0 * M_PI) - log_gamma(0.5 * (nu + d)) + log_gamma(0.5 * nu)
+	                    + 0.5 * d * std::log(nu * M_PI) - std::log((double) count);
+	U.resize(q, count);
+	lgw.assign((size_t) count, 0.0);
+	for (intptr_t c = 0; c + 1 < count; c += 2)
+	{
+		for (intptr_t t = 0; t < q; t++) U(t, c) = normal();
+		double chi2 = 0.0;
+		for (int k = 0; k < NODE_DF; k++) { const double e = normal(); chi2 += e * e; }
+		U.col(c) *= std::sqrt(nu / chi2);
+		U.col(c + 1) = -U.col(c);
+	}
+	auto weigh = [&]() {
+		for (intptr_t c = 0; c < count; c++)
+		{
+			const double r2 = U.col(c).squaredNorm();
+			lgw[(size_t) c] = base - 0.5 * r2 + 0.5 * (nu + d) * std::log1p(r2 / nu);
+		}
+	};
+	weigh();
+	// The weights follow the nodes, so that a few rounds are needed.
+	for (int it = 0; calibrate && it < 10; it++)
+	{
+		double sum = 0.0;
+		Eigen::MatrixXd S = Eigen::MatrixXd::Zero(q, q);
+		for (intptr_t c = 0; c < count; c++)
+		{
+			const double w = std::exp(lgw[(size_t) c]);
+			sum += w;
+			S.noalias() += w * U.col(c) * U.col(c).transpose();
+		}
+		for (double &v : lgw) v -= std::log(sum);
+		const Eigen::LLT<Eigen::MatrixXd> llt(S / sum);
+		if (it == 9 || llt.info() != Eigen::Success) break;
+		U = Eigen::MatrixXd(llt.matrixL().solve(U));
+		weigh();
+	}
+}
+
+// The nodes of the product rule with 3 nodes per dimension (0 and ±√3) that have
+// at most two coordinates other than 0, 2q² + 1 of them instead of 3^q, their
+// weights made to sum to 1 and the nodes moved outwards so that the covariance
+// is I: exact for polynomials of degree 3, with positive weights. For the search
+// of the mode of TermPass, which needs a rule that is the same in all
+// directions: its derivatives are those of the exact integral, and with sampled
+// nodes the search failed at one point in ten.
+static void symmetric_nodes(intptr_t q, Eigen::MatrixXd &U, std::vector<double> &lgw)
+{
+	const intptr_t count = 2 * q * q + 1;
+	U = Eigen::MatrixXd::Zero(q, count);
+	lgw.assign((size_t) count, 0.0);
+	intptr_t c = 1;
+	for (intptr_t s = 0; s < q; s++)
+		for (double x : {-1.0, 1.0})
+		{
+			U(s, c) = x;
+			lgw[(size_t) c++] = -std::log(4.0);
+			for (intptr_t t = s + 1; t < q; t++)
+				for (double y : {-1.0, 1.0})
+				{
+					U(s, c) = x;
+					U(t, c) = y;
+					lgw[(size_t) c++] = -std::log(16.0);
+				}
+		}
+	double sum = 0.0, square = 0.0;
+	for (intptr_t k = 0; k < count; k++)
+	{
+		sum += std::exp(lgw[(size_t) k]);
+		square += std::exp(lgw[(size_t) k]) * U(0, k) * U(0, k);
+	}
+	for (double &v : lgw) v -= std::log(sum);
+	U *= std::sqrt(sum / square);
+}
+
 // Nodes per dimension of the rule over the random effects of a level of a
-// term among several (TermPass).
+// term among several (TermPass), below SAMPLED_NODES_FROM effects.
 static int term_gh_nodes(intptr_t q)
 {
-	return q <= 2 ? 7 : q == 3 ? 5 : 3;
+	return q <= 2 ? 7 : 5;
 }
 
 // Nodes per dimension of the rule over a group's random effects, for a model
@@ -9685,12 +10047,19 @@ static int term_gh_nodes(intptr_t q)
 // with 15 nodes, 9e-10 with 21, 1e-5 with 31, 5 % with 41; beyond, the
 // smallest weights are wrong by orders of magnitude and so are the results):
 // a rule of more than about 30 nodes needs another way to compute them.
-// With two effects or more the rule is as before: not measured.
+// With two or three effects the rule is as before: not measured. From
+// SAMPLED_NODES_FROM effects on, the nodes are sampled (see above).
 static constexpr intptr_t GROUP_LARGE = 10;
 static int group_gh_nodes(intptr_t q, bool large)
 {
 	(void) large;
-	return q == 1 ? 15 : q == 2 ? 7 : q == 3 ? 5 : 3;
+	return q == 1 ? 15 : q == 2 ? 7 : 5;
+}
+
+// The nodes of a level in all, for a draw: what its cost is estimated from.
+static double group_draw_nodes(intptr_t q)
+{
+	return q >= SAMPLED_NODES_FROM ? (double) DRAW_NODES : std::pow((double) group_gh_nodes(q, false), (double) q);
 }
 
 // The integral over the random effects u of one level of a single grouping
@@ -9699,7 +10068,7 @@ static int group_gh_nodes(intptr_t q, bool large)
 //
 //   log ∫ exp h(u) du,   h(u) = Σ_{i ∈ rows} ℓ_i(η₀_i + z_i'u) − ½ u'D⁻¹u,
 //
-// by an adaptive Gauss–Hermite product rule at the mode û of h, scaled by
+// by an adaptive rule (Gauss–Hermite, or sampled nodes) at the mode û of h, scaled by
 // the Cholesky factor of M = −∇²h(û); with `laplace_only`, the Laplace value
 // h(û) + (q/2) log 2π − ½ log|M| alone. The common −½ log|2πD| is left out.
 struct GroupIntegrator
@@ -9713,6 +10082,7 @@ struct GroupIntegrator
 	// The product rules (small and large levels): nodes, one per column, and
 	// the logs of their weights.
 	struct Rule { intptr_t n_nodes = 1; Eigen::MatrixXd U; std::vector<double> lgw; } rules[2];
+	bool sampled = false;   // from SAMPLED_NODES_FROM effects on
 
 	// rule_x, rule_log_w: the nodes and log weights of the rule in one
 	// dimension, for levels of every size (null: those of group_gh_nodes).
@@ -9740,6 +10110,14 @@ struct GroupIntegrator
 			{
 				gx1 = *rule_x;
 				glw1 = *rule_log_w;
+			}
+			else if (q >= SAMPLED_NODES_FROM)
+			{
+				if (large > 0) { ru = rules[0]; continue; }
+				ru.n_nodes = SAMPLED_NODES;
+				sampled_nodes(q, SAMPLED_NODES, true, NODE_SEED, ru.U, ru.lgw);
+				sampled = true;
+				continue;
 			}
 			else gauss_hermite_prob(group_gh_nodes(q, large), gx1, glw1);
 			const int m1 = (int) gx1.size();
@@ -9771,10 +10149,14 @@ struct GroupIntegrator
 	// With `loo`, `moments` holds for each row 3 values: E[p(y_j | u)] (or,
 	// below e^-700, its logarithm, a negative number), E[ℓ_j] and E[ℓ_j²]
 	// under the posterior of u given all the rows.
+	//
+	// `draw`: for the weighted draws of the posterior, the number of the draw,
+	// from 1, so that a level has nodes of its own in each draw where the nodes
+	// are sampled (0: those of the rule).
 	double log_integral(const std::vector<intptr_t> &rows, intptr_t skip, const Eigen::VectorXd &eta0,
 	                    Eigen::VectorXd u, bool laplace_only, Eigen::MatrixXd *du_dbeta = nullptr,
 	                    const Eigen::Map<Matrix<double>> *Xm = nullptr, std::vector<double> *loo = nullptr,
-	                    Eigen::VectorXd *mode = nullptr, std::vector<double> *moments = nullptr) const
+	                    Eigen::VectorXd *mode = nullptr, std::vector<double> *moments = nullptr, intptr_t draw = 0) const
 	{
 		const double nan = std::numeric_limits<double>::quiet_NaN();
 		Eigen::VectorXd grad(q), step(q), un(q);
@@ -9854,7 +10236,13 @@ struct GroupIntegrator
 		for (intptr_t t = 0; t < q; t++) out -= std::log(lm.matrixLLT()(t, t));
 		if (laplace_only) return out;
 		// u_c = û + L'⁻¹ x_c: ∫ e^h / Laplace = Σ_c g_c exp(h(u_c) − h(û) + ½|x_c|²).
-		const Rule &ru = rules[(intptr_t) rows.size() > GROUP_LARGE ? 1 : 0];
+		Rule own;
+		if (sampled && draw > 0)
+		{
+			own.n_nodes = DRAW_NODES;
+			sampled_nodes(q, DRAW_NODES, false, mix_seeds(NODE_SEED + (std::uint32_t) rows[0], (std::uint32_t) draw), own.U, own.lgw);
+		}
+		const Rule &ru = own.lgw.empty() ? rules[(intptr_t) rows.size() > GROUP_LARGE ? 1 : 0] : own;
 		const intptr_t n_nodes = ru.n_nodes;
 		const Eigen::MatrixXd &U = ru.U;
 		const std::vector<double> &lgw = ru.lgw;
@@ -10141,6 +10529,7 @@ struct LooDraws
 	std::vector<double> k;                 // the Pareto k of the ratios of each row
 	double threshold = 0;                  // the k above which the value is doubtful
 	double ess = 0;                        // effective sample size of the draws
+	double error = 0;                      // the Monte Carlo standard error of LOO-IC
 	intptr_t count = 0;                    // their number
 };
 
@@ -10189,9 +10578,10 @@ struct LooSums
 // The values of every row from the draws: their log weights `lw` (−∞: a draw
 // that failed), their sums `all` and log p(y_i | the other rows of its level,
 // the draw), row by row, in `t_lp`. False if too few of the draws count, if
-// too many failed, or if a value is not finite.
+// too many failed, or if a value is not finite. `batch`: that of each draw, for
+// the Monte Carlo error (loo_draw_batches).
 static bool loo_from_weighted_draws(const std::vector<double> &lw, const std::vector<double> &t_lp, const LooSums &all,
-                                    intptr_t n, int threads, LooDraws &out)
+                                    const std::vector<int> &batch, intptr_t n, int threads, LooDraws &out)
 {
 	const double inf = std::numeric_limits<double>::infinity();
 	const intptr_t S = (intptr_t) lw.size();
@@ -10210,6 +10600,10 @@ static bool loo_from_weighted_draws(const std::vector<double> &lw, const std::ve
 	out.threshold = pareto_k_threshold(S);
 	const double log_sum = all.top + std::log(s1);
 	for (auto *v : {&out.lp, &out.lep, &out.e1, &out.e2, &out.k}) v->assign((size_t) n, 0.0);
+	constexpr intptr_t B = LooBatches::COUNT;
+	double batch_w[B] = {};
+	for (intptr_t s = 0; s < S; s++) batch_w[batch[(size_t) s]] += std::exp(lw[(size_t) s] - all.top);
+	std::vector<double> batch_r((size_t) (n * B), 0.0);
 	std::vector<char> ok((size_t) n, 0);
 	for_each_index(threads, n, [&](intptr_t ii) {
 		const size_t i = (size_t) ii;
@@ -10234,13 +10628,37 @@ static bool loo_from_weighted_draws(const std::vector<double> &lw, const std::ve
 		for (intptr_t s = 0; s < S; s++)
 		{
 			if (!(lr[(size_t) s] > -inf)) continue;
-			sr += std::exp(lr[(size_t) s]);
+			const double r = std::exp(lr[(size_t) s]);
+			sr += r;
+			batch_r[i * (size_t) B + (size_t) batch[(size_t) s]] += r;
 			sp += std::exp(lr[(size_t) s] + lp[s] - best);
 		}
 		out.lp[i] = best + std::log(sp) - std::log(sr);
 		ok[i] = std::isfinite(out.lp[i]) && std::isfinite(out.lep[i]) && std::isfinite(out.e2[i]);
 	});
+	LooBatches batches;
+	for (intptr_t i = 0; i < n; i++) batches.add(batch_r.data() + i * B, batch_w);
+	out.error = batches.error();
 	return std::find(ok.begin(), ok.end(), 0) == ok.end();
+}
+
+// The batch of each draw (LooBatches). The draws come in antithetic pairs, in
+// blocks of one point of the rule each. Where the points were sampled (`rule`
+// of kind 3), all the draws of a point are in the same batch, so that the error
+// has the part that comes from the points; otherwise they are spread over the
+// batches pair by pair.
+template<class Block, class Point>
+static std::vector<int> loo_draw_batches(const std::vector<Block> &blocks, intptr_t S, bool sampled, Point &&point)
+{
+	std::vector<int> out((size_t) S, 0);
+	intptr_t rank = -1, last = -1;
+	for (const Block &bl : blocks)
+	{
+		if (point(bl) != last) { rank++; last = point(bl); }
+		for (intptr_t s = bl.first; s < bl.first + 2 * bl.pairs; s++)
+			out[(size_t) s] = (int) ((sampled ? rank : s / 2) % LooBatches::COUNT);
+	}
+	return out;
 }
 
 struct GroupPass
@@ -10631,7 +11049,7 @@ struct GroupPass
 			// More centres where they cost little: about LOO_CENTRES_WORK
 			// evaluations of the likelihood in all, between LOO_CENTRES_MAX
 			// and LOO_CENTRES_MAX_ND.
-			const double nodes_u = std::pow((double) group_gh_nodes(lay.q[0], false), (double) lay.q[0]);
+			const double nodes_u = lay.q[0] >= SAMPLED_NODES_FROM ? (double) SAMPLED_NODES : group_draw_nodes(lay.q[0]);
 			const double nodes_b = degree5 ? double(2 * p * p + 1) : double(2 * p);
 			const intptr_t cap = std::clamp<intptr_t>((intptr_t) (LOO_CENTRES_WORK / (double(n) * nodes_b * nodes_u)),
 			                                          LOO_CENTRES_MAX, LOO_CENTRES_MAX_ND);
@@ -10794,7 +11212,7 @@ struct GroupPass
 	// weight for the rule to be off by much.
 	intptr_t draw_count() const
 	{
-		const double nodes = std::pow((double) group_gh_nodes(lay.q[0], false), (double) lay.q[0]);
+		const double nodes = group_draw_nodes(lay.q[0]);
 		if ((double) n * (double) LOO_DRAWS_MIN > LOO_DRAWS_VALUES) return 0;
 		return (intptr_t) std::clamp(LOO_DRAWS_WORK / ((double) n * nodes), (double) LOO_DRAWS_MIN, (double) LOO_DRAWS_MAX);
 	}
@@ -10894,14 +11312,14 @@ struct GroupPass
 				{
 					const auto &in = members[(size_t) g];
 					const Eigen::VectorXd u0 = r.u_mode.segment(g * q, q) + dudb[(size_t) g] * db;
-					const double full = gi.log_integral(in, -1, eta0, u0, false, nullptr, nullptr, &is, &mode, &mom);
+					const double full = gi.log_integral(in, -1, eta0, u0, false, nullptr, nullptr, &is, &mode, &mom, s + 1);
 					f += full;
 					if (!std::isfinite(full)) break;
 					for (size_t a = 0; a < in.size(); a++)
 					{
 						const size_t i = (size_t) in[a];
 						const double without = (intptr_t) in.size() <= LOO_GROUP_EXACT || apart[i]
-						                       ? gi.log_integral(in, in[a], eta0, mode, false) : is[a];
+						                       ? gi.log_integral(in, in[a], eta0, mode, false, nullptr, nullptr, nullptr, nullptr, nullptr, s + 1) : is[a];
 						t_lp[i * (size_t) S + (size_t) s] = full - without;
 						lep[i] = mom[3 * a] >= 0.0 ? std::log(mom[3 * a]) : mom[3 * a];   // see log_integral
 						e1[i] = mom[3 * a + 1];
@@ -10927,7 +11345,8 @@ struct GroupPass
 			for (const LooSums &sm : part) all.add(sm);
 		}
 
-		return loo_from_weighted_draws(lw, t_lp, all, n, threads, out);
+		return loo_from_weighted_draws(lw, t_lp, all, loo_draw_batches(blocks, S, rule.kind == 3, [](const Block &bl) { return bl.k; }),
+		                               n, threads, out);
 	}
 };
 
@@ -10947,7 +11366,7 @@ struct GroupPass
 // L̃_j of each L_j: exp F̃(x̂) (2π)^{m/2} |S|^{-1/2}, S the negative Hessian of
 // the log posterior in x with the effects of term a profiled out (the Schur
 // complement of their block). TermPass keeps the Laplace approximation in x
-// and replaces each L̃_j by L_j, computed with the adaptive Gauss–Hermite rule
+// and replaces each L̃_j by L_j, computed with the adaptive rule
 // of GroupIntegrator:
 //
 //   c = [F(x̃) − ½ log|P|] − [F̃(x̂) − ½ log|S|],   x̃ = argmax F,  P = −∇²F(x̃),
@@ -11035,8 +11454,13 @@ struct TermPass
 
 	static bool eligible(const GroupLayout &lay, const String &family, const PriorSpec *priors, const Array<String> *coef_names)
 	{
-		return lay.G >= 2 && lay.J_total > 0 && priors && coef_names
-		       && (family == "binomial" || family == "poisson" || family == "negbin");
+		if (lay.G < 1 || lay.J_total == 0 || !priors || !coef_names) return false;
+		if (family != "binomial" && family != "poisson" && family != "negbin") return false;
+		// One term alone where it is large and draws can be made: GroupPass has
+		// its corrections at a few points only, which is not enough for 10
+		// hyperparameters or more (the log marginal likelihood varied by 0.1
+		// over seeds with 4 effects).
+		return lay.G >= 2 || (lay.q[0] >= SAMPLED_NODES_FROM && (double) lay.n_obs * (double) LOO_DRAWS_MIN <= TERM_DRAWS_VALUES);
 	}
 
 	// What a point θ fixes: the precision of each term's effects, the
@@ -11054,6 +11478,12 @@ struct TermPass
 			for (intptr_t g = 0; g < tp.lay.G; g++)
 				D_inv[(size_t) g] = cholesky_to_precision(unpack_cholesky(theta.data() + tp.chol0[(size_t) g], tp.lay.q[g]));
 			const intptr_t q = tp.lay.q[tp.a];
+			if (q >= SAMPLED_NODES_FROM)
+			{
+				symmetric_nodes(q, U, lgw);
+				n_nodes = U.cols();
+				return;
+			}
 			const int m1 = term_gh_nodes(q);
 			std::vector<double> gx1, glw1;
 			gauss_hermite_prob(m1, gx1, glw1);
@@ -11337,7 +11767,10 @@ struct TermPass
 		// are moments on the nodes of the rule, not the derivatives of the
 		// rule's own value of F: near the maximum a step may fail to raise F by
 		// the error of the rule (about 1e-5 in the decrement). The search ends
-		// there, as it does on a decrement below 1e-8.
+		// there, as it does on a decrement below 1e-8. The rule of a large term
+		// is coarser (symmetric_nodes), and c need not be as close: the draws of
+		// sample() then correct it.
+		const double enough = lay.q[a] >= SAMPLED_NODES_FROM ? 2.0 : 1e-3;
 		Eigen::VectorXd grad, gn, step, xn;
 		if (!eval(at, x, modes, false, f, &grad, P)) return nan;
 		Eigen::LLT<Eigen::MatrixXd> lp(P);
@@ -11356,11 +11789,11 @@ struct TermPass
 				xn = x + al * step;
 				modes_n = modes;
 				ok = eval(at, xn, modes_n, false, fn, &gn, Pn) && fn >= f + 1e-4 * al * dec;
-				if (!ok && dec < 1e-3) break;
+				if (!ok && dec < enough) break;
 			}
 			if (!ok)
 			{
-				if (dec < 1e-3) break;
+				if (dec < enough) break;
 				return nan;
 			}
 			x = xn;
@@ -11572,7 +12005,7 @@ struct TermPass
 	// no draws is less accurate than the rule of GroupPass); 0: none.
 	intptr_t draw_count() const
 	{
-		const double nodes = std::pow((double) group_gh_nodes(lay.q[a], false), (double) lay.q[a]);
+		const double nodes = group_draw_nodes(lay.q[a]);
 		const double most = std::min(LOO_DRAWS_WORK / nodes, TERM_DRAWS_VALUES);
 		if ((double) n * (double) LOO_DRAWS_MIN > TERM_DRAWS_VALUES) return 0;
 		return (intptr_t) std::clamp(most / (double) n, (double) LOO_DRAWS_MIN, (double) LOO_DRAWS_MAX);
@@ -11677,7 +12110,7 @@ struct TermPass
 		};
 		auto centre = [&](intptr_t k, Centre &ce) {
 			const GridPointResult &r = rule.res[(size_t) k];
-			if (r.sla_delta.size() != p || r.u_delta.size() != lay.J_total || !std::isfinite(c[(size_t) k])) return;
+			if (r.sla_delta.size() != p || (lay.G > 1 && r.u_delta.size() != lay.J_total) || !std::isfinite(c[(size_t) k])) return;
 			const At at(*this, rule.theta[(size_t) k]);
 			Eigen::VectorXd x;
 			double f = 0.0;
@@ -11738,7 +12171,7 @@ struct TermPass
 				for (intptr_t j = 0; j < J && std::isfinite(f); j++)
 				{
 					const auto &in = members[(size_t) j];
-					const double full = gi.log_integral(in, -1, eta0, ce.modes.col(j), false, nullptr, nullptr, &is, &mode, &mom);
+					const double full = gi.log_integral(in, -1, eta0, ce.modes.col(j), false, nullptr, nullptr, &is, &mode, &mom, s + 1);
 					f += full;
 					if (!std::isfinite(full)) break;
 					for (size_t b = 0; b < in.size(); b++)
@@ -11746,7 +12179,7 @@ struct TermPass
 						const size_t i = (size_t) in[b];
 						const double variance = mom[3 * b + 2] - mom[3 * b + 1] * mom[3 * b + 1];
 						const bool alone = apart[i] || ((intptr_t) in.size() <= LOO_GROUP_EXACT && !(variance < TERM_ROW_VARIANCE));
-						const double without = alone ? gi.log_integral(in, in[b], eta0, mode, false) : is[b];
+						const double without = alone ? gi.log_integral(in, in[b], eta0, mode, false, nullptr, nullptr, nullptr, nullptr, nullptr, s + 1) : is[b];
 						t_lp[i * (size_t) S + (size_t) s] = full - without;
 						lep[i] = mom[3 * b] >= 0.0 ? std::log(mom[3 * b]) : mom[3 * b];   // see log_integral
 						e1[i] = mom[3 * b + 1];
@@ -11793,7 +12226,8 @@ struct TermPass
 			for (size_t k = 0; k < ratios->mean.size(); k++)
 				if (ratios->count[k] > 0) ratios->mean[k] /= (double) ratios->count[k];
 		}
-		return loo_from_weighted_draws(lw, t_lp, all, n, threads, out);
+		return loo_from_weighted_draws(lw, t_lp, all, loo_draw_batches(blocks, S, rule.kind == 3, [](const Block &bl) { return bl.j; }),
+		                               n, threads, out);
 	}
 
 	// log E[ρ | θ_k] at every point of the rule (see sample()), smoothed: each
@@ -11898,10 +12332,22 @@ static std::vector<double> term_pass_corrections(const HyperRuleOutput &rule, co
 	return used->corrections(used->lanes(threads), &report);
 }
 
+// The points of the rule in many dimensions are taken from a sample, whose own
+// error adds to that of their number: the factor of a standard error that comes
+// from the points alone.
+static double source_error_factor(const HyperRuleOutput *rule)
+{
+	if (!rule || !std::isfinite(rule->source_ess)) return 1.0;
+	double squares = 0.0;
+	for (double v : rule->w) squares += v * v;
+	return std::sqrt(1.0 + 1.0 / (squares * rule->source_ess));
+}
+
 // WAIC and LOO from the values of every row (the log of its predictive density,
 // its p_waic and its elpd_loo), and the Pareto k if they come from `draws`.
+// `error`: the Monte Carlo standard error of LOO-IC.
 static void write_loo_rows(Model &model, const std::vector<double> &lppd_i, const std::vector<double> &pw_i,
-                           const std::vector<double> &loo_i, const LooDraws *draws)
+                           const std::vector<double> &loo_i, const LooDraws *draws, double error)
 {
 	const intptr_t n = (intptr_t) lppd_i.size();
 	// Totals and standard errors, as compute_waic_from_loglik and
@@ -11928,6 +12374,7 @@ static void write_loo_rows(Model &model, const std::vector<double> &lppd_i, cons
 	model.loo_ic = -2.0 * elpd_loo;
 	model.p_loo = lppd - elpd_loo;
 	model.se_loo = 2.0 * sd_n([&](intptr_t i) { return loo_i[(size_t) i]; });
+	model.mcse_loo = error;
 	model.elpd_i.resize(n);
 	model.p_waic_i.resize(n);
 	model.elpd_loo_i.resize(n);
@@ -11949,13 +12396,13 @@ static void write_loo_rows(Model &model, const std::vector<double> &lppd_i, cons
 }
 
 // The same from draws: no observation flagged.
-static void write_loo_draws(Model &model, const LooDraws &draws)
+static void write_loo_draws(Model &model, const LooDraws &draws, double error)
 {
 	const size_t n = draws.lp.size();
 	std::vector<double> pw(n);
 	for (size_t i = 0; i < n; i++) pw[i] = std::max(draws.e2[i] - draws.e1[i] * draws.e1[i], 0.0);
 	model.loo_flagged = Array<double>();
-	write_loo_rows(model, draws.lep, pw, draws.lp, &draws);
+	write_loo_rows(model, draws.lep, pw, draws.lp, &draws, error);
 	static const bool diag = []() {
 		const char *e = std::getenv("PHON_DIAG_LOO");
 		return e && e[0] && e[0] != '0';
@@ -11978,7 +12425,8 @@ static bool compute_grid_loo_without_draws(
 	const String &family,
 	const std::function<GridPointResult(intptr_t k)> &refill = nullptr,
 	const GroupPass *gp = nullptr,
-	int threads = 1)
+	int threads = 1,
+	const HyperRuleOutput *rule = nullptr)
 {
 	constexpr double ninf = -std::numeric_limits<double>::infinity();
 	const intptr_t K = (intptr_t) results.size();
@@ -12001,6 +12449,13 @@ static bool compute_grid_loo_without_draws(
 	std::vector<double> acc_dist((size_t) n, 0.0);
 	double sum_w = 0.0, sum_w2 = 0.0;
 	intptr_t n_floor = 0;
+	// Where the points were sampled, the sums of w and of w/p (its log) by
+	// batch, for the Monte Carlo error (LooBatches); every 32nd point in turn
+	// is in the same batch.
+	const bool sampled = rule && rule->kind == 3;
+	constexpr intptr_t B = LooBatches::COUNT;
+	double batch_w[B] = {};
+	std::vector<double> batch_inv(sampled ? (size_t) (n * B) : 0, ninf);
 	// With GroupPass: the points that carry 99.9 % of the weight (the bulk),
 	// where its values replace those of the cavity, row by row where they
 	// could be computed; the others keep the cavity's.
@@ -12231,6 +12686,8 @@ static bool compute_grid_loo_without_draws(
 			const double wk = w[(size_t) k];
 			sum_w += wk;
 			sum_w2 += wk * wk;
+			const size_t in_batch = v % (size_t) B;
+			batch_w[in_batch] += wk;
 			// The differences of the nearest centre; with one hyperparameter,
 			// interpolated linearly in z between the two centres on either side
 			// (cd and cd2, weights 1 − lambda and lambda).
@@ -12282,6 +12739,7 @@ static bool compute_grid_loo_without_draws(
 				acc_e2[ii] += wk * e2;
 				acc_inv[ii] = log_add_exp(acc_inv[ii], lwk - lp);
 				acc_inv2[ii] = log_add_exp(acc_inv2[ii], 2.0 * (lwk - lp));
+				if (sampled) batch_inv[ii * (size_t) B + in_batch] = log_add_exp(batch_inv[ii * (size_t) B + in_batch], lwk - lp);
 				acc_share[ii] += wk * cv.share[ii];
 				acc_dist[ii] += wk * cv.dist[ii];
 			}
@@ -12371,7 +12829,22 @@ static bool compute_grid_loo_without_draws(
 			             share_i[(size_t) i], ess_i[(size_t) i], acc_dist[(size_t) i] / sum_w, (int) corrected[(size_t) i], spread_i[(size_t) i], draws ? draws->k[(size_t) i] : 0.0);
 	}
 
-	write_loo_rows(model, lppd_i, pw_i, loo_i, draws ? &*draws : nullptr);
+	// The Monte Carlo error: that of the draws, or else of the points: none for
+	// the nodes of an axis or of a lattice, not known for those of a GAM.
+	double error = draws ? draws->error : rule && (rule->kind == 1 || rule->kind == 2) ? 0.0
+	                                    : std::numeric_limits<double>::quiet_NaN();
+	if (sampled && !draws)
+	{
+		LooBatches batches;
+		for (intptr_t i = 0; i < n; i++)
+		{
+			double r[B];
+			for (intptr_t b = 0; b < B; b++) r[b] = std::exp(batch_inv[(size_t) (i * B + b)] - acc_inv[(size_t) i]);
+			batches.add(r, batch_w);
+		}
+		error = batches.error();
+	}
+	write_loo_rows(model, lppd_i, pw_i, loo_i, draws ? &*draws : nullptr, error * source_error_factor(rule));
 	return true;
 }
 
@@ -13397,16 +13870,6 @@ static void write_mixture_coefficients(Model &model, const HyperRuleOutput &rule
 	record_grid_mixture(model, w, means, rule.res, thetas, lay, n_chol, m, p);
 }
 
-// PHON_DIAG_GRID (any value but empty or 0): what the rule did, on stderr.
-static bool diag_grid_on()
-{
-	static const bool on = []() {
-		const char *e = std::getenv("PHON_DIAG_GRID");
-		return e && e[0] && e[0] != '0';
-	}();
-	return on;
-}
-
 // What the integration reports (audit A5b-F6): the number of points and the
 // effective sample size (sampling rule) as fields of the model, and a
 // warning when points near the mode could not be evaluated, when the
@@ -13833,7 +14296,8 @@ static void inla_grid_integrate_gaussian(
 	// moments of η.
 	if (lay.J_total > 0
 	    && compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, n_chol, String("gaussian"),
-	                                      [&](intptr_t k) { return eval_gaussian_grid_point(rule.theta[(size_t) k], obj, p); }))
+	                                      [&](intptr_t k) { return eval_gaussian_grid_point(rule.theta[(size_t) k], obj, p); },
+	                                      nullptr, 1, &rule))
 		return;
 	compute_grid_waic(model, rule.res, rule.w, rule.theta,
 	                   Xm, ym, n, p, n_chol,
@@ -14009,7 +14473,7 @@ static double reweight_rule(HyperRuleOutput &rule, const std::vector<double> &c)
 			rule.w[k] *= std::exp(c[k] - cmax) / sum;
 			sum2 += rule.w[k] * rule.w[k];
 		}
-	if (rule.kind == 3) rule.ess = 1.0 / sum2;
+	if (rule.kind == 3) rule.ess = 1.0 / (sum2 + 1.0 / rule.source_ess);
 	reweight_dense(rule, w_before, c);
 	AxisDensity &ax = rule.axis;
 	if (rule.kind == 1 && ax.pdf.size() == K && K >= 2)
@@ -14249,7 +14713,8 @@ static bool inla_grid_integrate_pirls(
 	// 25b); the log marginal likelihood gains log Σ_k w_k e^{c_k} (with the
 	// weights before). With several random terms, c_k comes from TermPass:
 	// the effects of one term integrated over level by level, the Laplace
-	// approximation kept for the coefficients and the other terms; then
+	// approximation kept for the coefficients and the other terms (if any: a
+	// single term with SAMPLED_NODES_FROM effects or more also goes there); then
 	// weighted draws of these (TermPass::sample) give WAIC and LOO, and the
 	// error that this approximation leaves in p(y, θ_k). The moments of β given
 	// θ_k keep the normal approximation there.
@@ -14285,13 +14750,20 @@ static bool inla_grid_integrate_pirls(
 			const double more = term_pass_draws(rule, *tp, c, lay, n_chol, ev.threads, refill, term_draws, draws_error);
 			if (std::isfinite(more)) lml_correction += more;
 		}
+		if (gp && std::isfinite(lml_correction)) gp_c = c;
 	}
 	if (gp)
 	{
+		// With one large term, the weights have been corrected by TermPass:
+		// only the moments of β are left.
 		const auto t_c = std::chrono::steady_clock::now();
 		std::vector<std::pair<Eigen::VectorXd, Eigen::MatrixXd>> mom;
-		gp_c = gp->corrections(&mom, ev.threads);
-		lml_correction = reweight_rule(rule, gp_c);
+		const std::vector<double> at_points = gp->corrections(&mom, ev.threads);
+		if (gp_c.empty())
+		{
+			gp_c = at_points;
+			lml_correction = reweight_rule(rule, gp_c);
+		}
 		if (std::isfinite(lml_correction)) correct_beta_moments(rule, *gp, mom, p);
 		if (diag_grid_on())
 			std::fprintf(stderr, "PHON_DIAG_GRID Laplace correction of the log marginal: %.6f (%.3f s)\n", lml_correction,
@@ -14345,10 +14817,10 @@ static bool inla_grid_integrate_pirls(
 	// (the Laplace linearisation there), and without random effects the draws
 	// are those of β and the dispersion.
 	const auto t_loo = std::chrono::steady_clock::now();
-	if (term_draws) write_loo_draws(model, *term_draws);
+	if (term_draws) write_loo_draws(model, *term_draws, term_draws->error * source_error_factor(&rule));
 	else if (!(loo_without_draws(fam.name)
 	      && compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, n_chol, fam.name, refill,
-	                                        gp ? &*gp : nullptr, ev.threads)))
+	                                        gp ? &*gp : nullptr, ev.threads, &rule)))
 	{
 		compute_grid_waic(model, rule.res, rule.w, rule.theta,
 		                  Xm, ym, n, p, n_chol,
@@ -14851,7 +15323,7 @@ bool waic_loo_one_re_term(Model &model, const std::vector<double> &w, const std:
 	const Eigen::VectorXd off = re.offset;
 	GroupPass gp(rule, family, Xm, ym, lay, n, pf, 1, re.log_prior, off.size() == n ? &off : nullptr);
 	gp.laplace_w = laplace_w;
-	return compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, 1, family, nullptr, &gp, threads);
+	return compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, 1, family, nullptr, &gp, threads, &rule);
 }
 
 bool waic_loo_from_moments(Model &model, const std::vector<double> &w, std::vector<Eigen::VectorXd> eta_mean,

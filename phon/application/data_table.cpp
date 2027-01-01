@@ -4377,6 +4377,7 @@ void DataTable::initialize(Runtime &rt)
 	rt.add_field<Model>("loo_ic", [](const Model &m) { return m.loo_ic; });
 	rt.add_field<Model>("p_loo", [](const Model &m) { return m.p_loo; });
 	rt.add_field<Model>("se_loo", [](const Model &m) { return m.se_loo; });
+	rt.add_field<Model>("mcse_loo", [](const Model &m) { return m.mcse_loo; });
 	rt.add_field<Model>("pareto_k", [](const Model &m) { return to_numarray(m.pareto_k); });
 	rt.add_field<Model>("pareto_k_threshold", [](const Model &m) { return m.pareto_k_threshold; });
 	rt.add_field<Model>("loo_flagged", [](const Model &m) { return to_numarray(m.loo_flagged); });

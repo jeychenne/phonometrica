@@ -622,6 +622,172 @@ inline void gauss_hermite_rule(int m, std::vector<double> &x, std::vector<double
 	}
 }
 
+// A proposal that takes the shape of a weighted sample in many dimensions
+// (the adaptive rule of Bayesian mixed models, inla_hyper_rule): a
+// multivariate Student t in coordinates of its own, each of which is bent by
+// an increasing function so that it has the marginal distribution of the
+// sample,
+//
+//   x_j = g_j(z_j),   z ~ t_df(m, L L').
+//
+// The posterior of the hyperparameters of a large covariance matrix is close
+// to a product of such marginals: their correlations are low (0.3 at most
+// with 9 correlated effects of 16 subjects), but the log of an SD that the
+// data do not tell apart from 0 has a long left tail (a skewness of −2 to
+// −3). An elliptical proposal wastes nearly all its draws on a few such
+// coordinates, and a mixture of kernels has too few kernels in 50 dimensions.
+//
+// g_j is piecewise linear through the quantiles of the sample at the normal
+// scores KNOTS, and its slope goes on growing (or stays the same) for OUTER
+// steps of STEP beyond them, as it did between the last two segments.
+struct ShapedProposal
+{
+	static constexpr int INNER = 5, OUTER = 4, NODES = INNER + 2 * OUTER;
+	static constexpr double STEP = 0.8;
+
+	static double knot(int i) { return STEP * (double) (i - NODES / 2); }
+
+	intptr_t d = 0;
+	double df = 20;
+	Eigen::MatrixXd at, slope;      // d × NODES: g_j at the knots; d × (NODES − 1): its slopes
+	Eigen::VectorXd m;
+	Eigen::MatrixXd L, L_inv;
+	double log_norm = 0;
+
+	bool finish()
+	{
+		if (!at.allFinite() || !slope.allFinite() || !m.allFinite() || !(slope.minCoeff() > 0)) return false;
+		if (!L.allFinite() || !(L.diagonal().minCoeff() > 0)) return false;
+		L_inv = L.triangularView<Eigen::Lower>().solve(Eigen::MatrixXd::Identity(d, d));
+		const double dd = (double) d;
+		log_norm = log_gamma(0.5 * (df + dd)) - log_gamma(0.5 * df) - 0.5 * dd * std::log(df * M_PI)
+		           - L.diagonal().array().log().sum();
+		return L_inv.allFinite() && std::isfinite(log_norm);
+	}
+
+	// The multivariate t of a normal approximation: centre and covariance.
+	bool from_normal(const Eigen::VectorXd &centre, const Eigen::MatrixXd &cov)
+	{
+		d = centre.size();
+		const Eigen::VectorXd sd = cov.diagonal().cwiseSqrt();
+		if (!sd.allFinite() || !(sd.minCoeff() > 0)) return false;
+		at.resize(d, NODES);
+		slope.resize(d, NODES - 1);
+		for (int i = 0; i < NODES; i++) at.col(i) = centre + knot(i) * sd;
+		for (int i = 0; i + 1 < NODES; i++) slope.col(i) = sd;
+		m = Eigen::VectorXd::Zero(d);
+		const Eigen::LLT<Eigen::MatrixXd> llt(sd.cwiseInverse().asDiagonal() * cov * sd.cwiseInverse().asDiagonal());
+		if (llt.info() != Eigen::Success) return false;
+		L = llt.matrixL();
+		return finish();
+	}
+
+	// The shape of the points x with weights w (those that are not positive
+	// are left out). The correlations are shrunk towards 0 as if 4 d points
+	// of independent coordinates were added to those of the sample, by its
+	// effective size. `each(n, f)` calls f(i) for i in [0, n), on several
+	// threads if it can; the result does not depend on their number.
+	template<class Each>
+	bool from_sample(const std::vector<Eigen::VectorXd> &x, const std::vector<double> &w, Each &&each)
+	{
+		std::vector<size_t> use;
+		double total = 0, squares = 0;
+		for (size_t k = 0; k < x.size(); k++)
+			if (w[k] > 0) { use.push_back(k); total += w[k]; squares += w[k] * w[k]; }
+		if (use.size() < 2 || !std::isfinite(total)) return false;
+		const double ess = total * total / squares;
+		d = x[use[0]].size();
+		at.resize(d, NODES);
+		slope.resize(d, NODES - 1);
+		each(d, [&](intptr_t j) {
+			std::vector<std::pair<double, double>> v(use.size());
+			for (size_t i = 0; i < use.size(); i++) v[i] = {x[use[i]][j], w[use[i]] / total};
+			std::sort(v.begin(), v.end());
+			double q[INNER];
+			for (int i = 0; i < INNER; i++) q[i] = weighted_quantile(v, 0.5 * std::erfc(-knot(OUTER + i) / M_SQRT2));
+			// Two quantiles that all but coincide keep a distance of 2 % of the range.
+			const double least = 0.02 * std::max(q[INNER - 1] - q[0], 1e-8);
+			for (int i = 0; i + 1 < INNER; i++) slope(j, OUTER + i) = std::max(q[i + 1] - q[i], least) / STEP;
+			const int a = OUTER, b = OUTER + INNER - 2;
+			const double left = std::max(slope(j, a) - slope(j, a + 1), 0.0) / STEP;
+			const double right = std::max(slope(j, b) - slope(j, b - 1), 0.0) / STEP;
+			for (int i = 1; i <= OUTER; i++)
+			{
+				const double far = std::min(STEP * (double) i, 2.5);
+				slope(j, a - i) = slope(j, a) + left * far;
+				slope(j, b + i) = slope(j, b) + right * far;
+			}
+			at(j, NODES / 2) = q[INNER / 2];
+			for (int i = NODES / 2; i + 1 < NODES; i++) at(j, i + 1) = at(j, i) + STEP * slope(j, i);
+			for (int i = NODES / 2; i > 0; i--) at(j, i - 1) = at(j, i) - STEP * slope(j, i - 1);
+		});
+		if (!at.allFinite() || !slope.allFinite()) return false;
+		// Mean and covariance in the coordinates z, limited to the range of the knots.
+		Eigen::MatrixXd Z(d, (intptr_t) use.size());
+		each((intptr_t) use.size(), [&](intptr_t i) {
+			double unused = 0;
+			Z.col(i) = back(x[use[(size_t) i]], unused).cwiseMax(-5.0).cwiseMin(5.0);
+		});
+		Eigen::VectorXd r((intptr_t) use.size());
+		for (size_t i = 0; i < use.size(); i++) r[(intptr_t) i] = w[use[i]] / total;
+		m = Z * r;
+		Z.colwise() -= m;
+		Z.array().rowwise() *= r.array().sqrt().transpose();
+		Eigen::MatrixXd S = Eigen::MatrixXd::Zero(d, d);
+		S.selfadjointView<Eigen::Lower>().rankUpdate(Z);
+		S = S.selfadjointView<Eigen::Lower>();
+		const double keep = ess / (ess + 4.0 * (double) d);
+		const Eigen::VectorXd var = S.diagonal();
+		S *= keep;
+		S.diagonal() = var.array() + 1e-6;
+		const Eigen::LLT<Eigen::MatrixXd> llt(S);
+		if (llt.info() != Eigen::Success) return false;
+		L = llt.matrixL();
+		return finish();
+	}
+
+	// z from x, and the log of the product of dz_j/dx_j.
+	Eigen::VectorXd back(const Eigen::VectorXd &x, double &log_jacobian) const
+	{
+		Eigen::VectorXd z(d);
+		double product = 1.0;
+		log_jacobian = 0;
+		for (intptr_t j = 0; j < d; j++)
+		{
+			int i = 0;
+			while (i + 2 < NODES && x[j] > at(j, i + 1)) i++;
+			z[j] = knot(i) + (x[j] - at(j, i)) / slope(j, i);
+			product *= slope(j, i);
+			if (!(product > 1e-200 && product < 1e200)) { log_jacobian -= std::log(product); product = 1.0; }
+		}
+		log_jacobian -= std::log(product);
+		return z;
+	}
+
+	double log_density(const Eigen::VectorXd &x) const
+	{
+		double lj = 0;
+		const Eigen::VectorXd e = L_inv.triangularView<Eigen::Lower>() * (back(x, lj) - m);
+		return log_norm - 0.5 * (df + (double) d) * std::log1p(e.squaredNorm() / df) + lj;
+	}
+
+	Eigen::VectorXd draw(NormalStream &normal) const
+	{
+		Eigen::VectorXd g(d);
+		for (intptr_t c = 0; c < d; c++) g[c] = normal();
+		double chi2 = 0;
+		for (int c = 0; c < (int) df; c++) { const double e = normal(); chi2 += e * e; }
+		const Eigen::VectorXd z = m + (L.triangularView<Eigen::Lower>() * g) / std::sqrt(chi2 / df);
+		Eigen::VectorXd x(d);
+		for (intptr_t j = 0; j < d; j++)
+		{
+			const int i = std::clamp((int) std::floor(z[j] / STEP) + NODES / 2, 0, NODES - 2);
+			x[j] = at(j, i) + (z[j] - knot(i)) * slope(j, i);
+		}
+		return x;
+	}
+};
+
 } // namespace phonometrica::stats
 
 #endif // PHONOMETRICA_HYPER_RULE_HPP

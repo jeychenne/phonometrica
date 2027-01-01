@@ -145,7 +145,7 @@ Cases that are there on purpose, because nothing else would catch them:
   matters: `(1 + year | g)` in the six families; `gaussian` holds five models with the same Stan program
   (`(1 + year | g)`, the same with `f * year` in the fixed part, which needs the matrix C too, two numeric
   slopes, a factor with a numeric slope, and their interaction, which has 10 variance and correlation
-  parameters and the warning that goes with them); `raw` holds three models whose priors are on the effects
+  parameters); `raw` holds three models whose priors are on the effects
   as written: the slopes of a factor and slopes without an intercept (no T: the program samples the SDs and
   correlations of these effects), and an LKJ(2) prior set by the user; `prior` (a half-normal prior of the
   SDs set by the user); `raw_far` (counts, an LKJ(2) prior set by the user and the raw `year`). In a term

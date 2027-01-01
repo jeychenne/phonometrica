@@ -96,7 +96,7 @@ Model builder
 
 The following settings are available above the results:
 
-- **Formula**: the specification of the model, in the syntax of R (e.g. ``F1 ~ Vowel + Gender``). See
+- **Formula**: the specification of the model, in the syntax of `R <https://www.r-project.org>`_ (e.g. ``F1 ~ Vowel + Gender``). See
   :ref:`Formulas <stat-formulas>`.
 - **Outcome**: the type of the response variable (see the table below).
 - **Estimation**: **Frequentist** (the default) or **Bayesian** (see :ref:`Bayesian models <stat-bayesian-models>`).
@@ -212,11 +212,11 @@ AIC (or LOO-IC for a Bayesian model). Click a card to display the results of the
 Reliability of the results
 --------------------------
 
-The results of Phonometrica are systematically compared with those of R packages: :ref:`Benchmarks <benchmarks-statistics>` summarizes
+The results of Phonometrica are systematically compared with those of `R <https://www.r-project.org>`_ packages: :ref:`Benchmarks <benchmarks-statistics>` summarizes
 the replication of four published studies, and :ref:`Validation <stat-validation>` presents the tests of each type of model. Their degree
 of maturity depends on the type of model:
 
-- **Regression and mixed models** can be reported as they are.
+- **Frequentist regression and mixed models** can be reported as they are.
 - **Generalized additive models** are more recent. We recommend that you check them in R before you publish them.
 - **Bayesian models** are estimated with a fast approximation instead of Markov chain Monte Carlo (see
   :ref:`bayesian-mcmc-and-inla`). Some of its steps use
@@ -241,21 +241,21 @@ its features can be extended with thousands of packages, such as ``lme4`` for mi
 Phonometrica does not require R: it has its own statistical engine. Although we initially experimented with embedding R in the program,
 we abandoned this solution because it was complex and fragile, for three reasons:
 
-- **Compilation.** On Windows, R is built with the MinGW compiler. Embedding it would have tied Phonometrica to a version of this compiler
-  compatible with both R and Qt, the library used for the graphical interface, instead of the Microsoft compiler.
+- **Compilation.** On Windows, R is built with the MinGW compiler. Embedding it would have tied Phonometrica to this compiler, and to a
+  version compatible with both R and Qt (the library used for the graphical interface) instead of the Microsoft compiler.
 - **Dependencies.** Users would have had to install and maintain R and a set of packages. The installation of a package may fail, and
   the results may depend on its version.
-- **Bayesian models.** Packages based on Stan, such as ``brms``, normally require a C++ compiler, which many users would find difficult to
+- **Bayesian models.** Packages based on Stan, such as ``brms``, require a C++ compiler, which many users would find difficult to
   install and configure.
 
 Developing a new engine required more work, but it has two main advantages. First, it allows a level of integration that would have been
-difficult to achieve with R. Statistics are available as soon as Phonometrica is installed, and work in the same way on all platforms. The
+difficult to achieve with R. Statistics are available as soon as Phonometrica is installed. The
 models use the data of the project directly, are saved with the analysis, and can be fitted from the interface or from a script. The
 observations also remain linked to their source: in most residual plots, for example, you can click a point to open the corresponding row of
 the data, and return from a concordance to the recording. Second, Bayesian models are fast: most common models are fitted in a few seconds,
 without any compilation (see :ref:`bayesian-mcmc-and-inla`).
 
-This choice has a cost, however: a new engine has not been used as widely as corresponding R packages. For this reason, its results
+Phonometrica's statistical engine has not been used as widely as corresponding R packages. For this reason, its results
 are systematically compared with those of R packages (see :ref:`Validation <stat-validation>`), and most models can be
 :ref:`exported to R <stat-exporting-an-analysis-to-r>`. Phonometrica is not intended to replace R, which offers a much wider range of
 models and remains the best choice for analyses that go beyond those described in this manual.
@@ -265,10 +265,10 @@ models and remains the best choice for analyses that go beyond those described i
 Development of the statistical engine
 -------------------------------------
 
-The estimation of linear, logistic and Poisson models without random effects was originally implemented manually by the author of
-Phonometrica. The rest of the statistical engine was implemented with the help of Claude Opus 4.6 and later versions (Anthropic),
-Fable 5.2 (Anthropic) and ChatGPT Astra 6.3 (OpenAI), under the author's direction, on the basis of published algorithms, open-source
-libraries and their documentation.
+The author of Phonometrica wrote the original estimation routines for linear, logistic, and Poisson regression models without random effects by hand.
+The remainder of the statistical engine was implemented under the author’s direction with assistance from Claude Opus 4.6 and
+subsequent versions (Anthropic), drawing on published algorithms, open-source libraries, and their documentation. Fable 5.2 (Anthropic)
+and ChatGPT Astra 6.3 (OpenAI) were also used occasionally to audit the implementation and improve its numerical accuracy.
 
 The author reviewed the code and tested it against reference programs (see
 :ref:`Validation <stat-validation>`), and remains solely responsible for any errors. The sources are listed in

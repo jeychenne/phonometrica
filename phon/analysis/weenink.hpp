@@ -19,6 +19,9 @@
  * Weenink, D. J. M. (2015). "Improved formant frequency measurements of short segments". In Proceedings of the 18th   *
  * International Congress of Phonetic Sciences Glasgow: The University of Glasgow.                                     *
  *                                                                                                                     *
+ *  Note: This code is no longer used for semi-automatic formant estimation. It is superseded by a port of Barreda's   *
+ *  FastTrack algorithm (see fast_track.hpp).                                                                          *
+ *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #ifndef PHONOMETRICA_WEENINK_HPP

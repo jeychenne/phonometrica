@@ -1356,6 +1356,14 @@ static bool bayes_factor_error_matters(double log_bf, double se)
 	return false;
 }
 
+// Whether the Monte Carlo error of a difference of LOO-IC could change the way
+// it reads: it is not small beside the standard error that the difference is
+// judged against (`se`), nor by itself.
+static bool loo_error_matters(double se, double error)
+{
+	return error > 1.0 && !(error < 0.25 * se);
+}
+
 BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
                                        const std::vector<int> &labels)
 {
@@ -1441,6 +1449,7 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 	const double nan = std::numeric_limits<double>::quiet_NaN();
 	PairList flat_priors, family_kinds;
 	std::vector<std::string> uncertain_bf;   // pairs whose Bayes factor could read otherwise
+	std::vector<std::string> uncertain_loo;  // and those whose difference of LOO-IC could
 	std::vector<std::string> groups;   // of the models whose population parts differ
 	bool approximate_waic = false, approximate_loo = false;
 
@@ -1485,6 +1494,10 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 				pair.se_loo_diff = pair.se_loo_is_approximate ? separate_se(ma.se_loo, mb.se_loo)
 				                                              : paired_se(ma.elpd_loo_i, mb.elpd_loo_i);
 				approximate_loo |= pair.se_loo_is_approximate;
+				auto known = [](double se) { return std::isnan(se) ? 0.0 : se; };
+				const double error = separate_se(known(ma.mcse_loo), known(mb.mcse_loo));
+				if (loo_error_matters(pair.se_loo_diff, error))
+					uncertain_loo.push_back(std::to_string(lbl[i]) + " vs " + std::to_string(lbl[j]) + fmt(" (SE %.1f)", error));
 			}
 
 			// ── Bayes factor ───────────────────────────────────
@@ -1524,11 +1537,17 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 	if (!flat_priors.empty())
 		result.notes.push_back(String(flat_priors.text + " have no Bayes factor: the straight-line part of a smooth has a flat "
 			"prior, and a factor between models that differ in it has no meaning. Compare them with LOO-IC."));
+	auto join_pairs = [](const std::vector<std::string> &pairs) {
+		std::string list;
+		for (size_t k = 0; k < pairs.size(); k++) list += (k == 0 ? "" : k + 1 == pairs.size() ? " and " : ", ") + pairs[k];
+		return list;
+	};
+	if (!uncertain_loo.empty())
+		result.notes.push_back(String("The Monte Carlo error of the \u0394LOO-IC of " + join_pairs(uncertain_loo)
+			+ " is not negligible: the LOO-IC of a model was computed by sampling, and its standard error does not include it."));
 	if (!uncertain_bf.empty())
 	{
-		std::string list;
-		for (size_t k = 0; k < uncertain_bf.size(); k++)
-			list += (k == 0 ? "" : k + 1 == uncertain_bf.size() ? " and " : ", ") + uncertain_bf[k];
+		const std::string list = join_pairs(uncertain_bf);
 		result.notes.push_back(String("The Monte Carlo error of the log BF of " + list + " could change "
 			+ (uncertain_bf.size() == 1 ? "its" : "their") + " reading: the log marginal likelihoods were computed by sampling."));
 	}
@@ -1598,6 +1617,8 @@ String format_loo_diagnostics(const Model &m, const String &prefix)
 	const std::string head = str(prefix);
 	auto these = [](intptr_t n) { return n == 1 ? "this observation" : "these observations"; };
 	std::string out;
+	if (std::isfinite(m.loo_ic) && m.mcse_loo >= LOO_ERROR_SHOWN)
+		out += head + fmt("Monte Carlo SE of LOO-IC: %.1f\n", m.mcse_loo);
 	if (d.n > 0 && d.k_above == 0)
 		out += head + fmt("Pareto k: all %ld observations below %.2f (good)\n", (long) d.n, d.k_threshold);
 	else if (d.n > 0)

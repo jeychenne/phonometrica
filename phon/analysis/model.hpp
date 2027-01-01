@@ -626,6 +626,12 @@ struct Model
 	double loo_ic  = std::numeric_limits<double>::quiet_NaN();
 	double p_loo   = std::numeric_limits<double>::quiet_NaN();  // effective number of parameters
 	double se_loo  = std::numeric_limits<double>::quiet_NaN();  // standard error of LOO-IC
+	// The Monte Carlo standard error of LOO-IC (LooBatches in psis.hpp): the
+	// error that the draws of the posterior, or the sampled points of the
+	// hyperparameters, leave in it. 0 when nothing was sampled; NaN for
+	// frequentist models, for GAMs whose LOO-IC is calculated without draws and
+	// for analyses saved before 2027-01-01.
+	double mcse_loo = std::numeric_limits<double>::quiet_NaN();
 	Array<double> elpd_loo_i;  // per-observation LOO elpd (for comparison SE)
 	Array<double> pareto_k;    // per-observation Pareto k diagnostic (can be infinite)
 	// The value of k above which LOO-IC may be unreliable, for the number of

@@ -5,6 +5,8 @@ References
 
 - Albert, A. & Anderson, J.A. (1984). On the existence of maximum likelihood estimates in
   logistic regression models. *Biometrika*, 71(1), 1–10.
+- Andrieu, C. & Roberts, G.O. (2009). The pseudo-marginal approach for efficient Monte Carlo computations.
+  *The Annals of Statistics*, 37(2), 697–725.
 - Bates, D., Mächler, M., Bolker, B. & Walker, S. (2015). Fitting linear mixed-effects
   models using lme4. *Journal of Statistical Software*, 67(1), 1–48.
 - Brooks, M.E., Kristensen, K., van Benthem, K.J., Magnusson, A., Berg, C.W., Nielsen, A.,
@@ -13,6 +15,8 @@ References
   378–400.
 - Bürkner, P.-C. (2017). brms: An R package for Bayesian multilevel models using Stan.
   *Journal of Statistical Software*, 80(1), 1–28.
+- Cappé, O., Guillin, A., Marin, J.-M. & Robert, C.P. (2004). Population Monte Carlo. *Journal of Computational and
+  Graphical Statistics*, 13(4), 907–929.
 - Cornuet, J.-M., Marin, J.-M., Mira, A. & Robert, C.P. (2012). Adaptive multiple importance sampling.
   *Scandinavian Journal of Statistics*, 39(4), 798–812.
 - Crainiceanu, C.M. & Ruppert, D. (2004). Likelihood ratio tests in linear mixed models with

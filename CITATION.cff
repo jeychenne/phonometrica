@@ -9,6 +9,10 @@ authors:
   - family-names: Courdès-Murphy
     given-names: Léa
 license: GPL-3.0-or-later
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.XXXXXXX
+    description: "All versions of Phonometrica on Zenodo"
 repository-code: "https://github.com/jeychenne/phonometrica"
 url: "https://www.phonometrica-ling.org"
 keywords:

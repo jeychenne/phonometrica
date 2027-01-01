@@ -7,6 +7,22 @@ A model is specified by a formula, whose syntax is that of R: the response is on
 the right, separated by ``+``. For example, ``F1 ~ Vowel + Duration`` models the first formant as a function of the vowel and its
 duration.
 
+.. _stat-quoted-names:
+
+Names of variables
+------------------
+
+Most names are written as they are, without quotes, as in ``F1 ~ Vowel + Duration``. This is the case of all names that start with a
+letter and only contain letters, digits, ``_`` and ``.``, such as ``F1``, ``Speech_rate`` or ``Durée``.
+
+Any other name must be written between single quotes, in particular if it contains spaces or parentheses:
+
+.. code-block:: none
+
+   'F1 (Hz)' ~ Vowel + 'Speech rate' + (1 | 'Speaker ID')
+
+The quotes are added automatically when you build the formula from the :ref:`list of columns <stat-columns-panel>`.
+
 .. _stat-fixed-effects:
 
 Fixed effects
@@ -46,8 +62,20 @@ logarithm or a logit, a warning is displayed when the offset spans more than 20 
 estimates of such a model should not be interpreted, even if it converged: with an offset of this size, those of a Bayesian negative
 binomial model with smooth terms, in particular, can be far from the posterior distribution. Correct the offset and fit the model again.
 
-Functions such as ``log(x)`` are not allowed in a formula. Instead, create a column that contains the transformed
-variable (right-click the variable in the list of columns and choose *Transform...*, see :ref:`Transformations <transform>`) and use this column in the model.
+.. _stat-transformed-variables:
+
+Functions are not calculated in a formula: ``log(Duration) ~ Vowel`` displays an error message. Instead, create a column that contains
+the transformed variable: right-click the variable in the list of columns and choose *Transform...* (see
+:ref:`Transformations <transform>`). By default, the new column is named after the calculation, for example ``log(Duration)``. Since
+this name contains parentheses, write it between single quotes:
+
+.. code-block:: none
+
+   'log(Duration)' ~ Vowel + (1 | Speaker)
+
+Here, ``'log(Duration)'`` is simply the name of a column whose values have already been calculated. If this column does not exist, the
+model cannot be fitted.
+
 R users should know that the operators ``^`` and ``%in%`` are not supported, nor is the removal of a term with ``-``
 (except ``- 1``, which removes the intercept). The operator ``/`` is only allowed in the grouping factor of a random
 effect, where it indicates nesting, as in ``(1 | school/class)`` (see below). In all other cases, an error message is displayed.

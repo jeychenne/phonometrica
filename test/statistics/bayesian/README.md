@@ -19,7 +19,8 @@ bayesian/
   `test_beta`, `test_student`), contrasts and predictions of small samples
   (`test_glm_posthoc`), GAMs (`test_gam`, `test_gam_predictions`, `test_gam_tails`,
   `test_student_gam_nu`, `test_gam_correction`),
-  several random terms (`test_loo_several`, sampled with rstan),
+  several random terms (`test_loo_several`, sampled with rstan) or with many
+  correlated random effects (`test_large_covariance`, sampled with rstan),
   real data (`test_real_schwa`, `test_negbin_owls`), models with many
   hyperparameters (`test_highdim`), conditional posteriors
   (`test_mixed_conditional`) and the predictive check (`test_ppc`).

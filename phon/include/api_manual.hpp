@@ -991,6 +991,7 @@ static const struct { const char *type, *name, *description; } api_manual_fields
 	{ "Model", "loo_ic", "The same for LOO-IC" },
 	{ "Model", "p_loo", "The same for LOO-IC" },
 	{ "Model", "se_loo", "The same for LOO-IC" },
+	{ "Model", "mcse_loo", "Monte Carlo error of LOO-IC (0 if there was no sampling). It is not known for some GAMs, nor for models saved with an older version." },
 	{ "Model", "lppd", "Log pointwise predictive density" },
 	{ "Model", "log_marginal", "Log marginal likelihood, from which the Bayes factors are calculated, and its Monte Carlo error (0 if there was no sampling)" },
 	{ "Model", "log_marginal_se", "Log marginal likelihood, from which the Bayes factors are calculated, and its Monte Carlo error (0 if there was no sampling)" },

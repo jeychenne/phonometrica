@@ -9,7 +9,8 @@
 <div class="page-intro">
   <h1>Citing Phonometrica</h1>
   <p>If you use Phonometrica in your work, please cite the following chapter. The version number helps others reproduce
-    your results: mention it in your text, for instance “Phonometrica {{ release.version }}”.</p>
+    your results: mention it in your text, for instance “Phonometrica {{ release.version }}”, or cite the
+    <a href="#software">software</a> as well.</p>
 </div>
 
 <section class="reading">
@@ -27,6 +28,21 @@
   year      = {2025},
   pages     = {255--270}
 }') }}
+
+  <h2 id="software">Software</h2>
+  <p class="citation">Eychenne, Julien &amp; Léa Courdès-Murphy ({{ release.date[-4:] }}). <em>Phonometrica</em> (version
+    {{ release.version }}) [Computer software]. Zenodo.
+    <a href="https://doi.org/10.5281/zenodo.XXXXXXX">https://doi.org/10.5281/zenodo.XXXXXXX</a></p>
+  {{ reference('bib-software', '@software{phonometrica,
+  author    = {Eychenne, Julien and Courdès-Murphy, Léa},
+  title     = {{Phonometrica}},
+  version   = {' ~ release.version ~ '},
+  publisher = {Zenodo},
+  year      = {' ~ release.date[-4:] ~ '},
+  doi       = {10.5281/zenodo.XXXXXXX}
+}') }}
+  <p>This DOI is the same for all versions and leads to the latest one. The DOI of each version is displayed on the same
+    page.</p>
 
   <h2>Earlier paper</h2>
   <p class="citation">Eychenne, Julien &amp; Léa Courdès-Murphy (2019). Phonometrica: an open platform for the analysis of

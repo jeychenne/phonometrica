@@ -8,13 +8,15 @@ Release notes
 
 - **Plots.** Vowel charts can show density contours, the movement of diphthongs and changes across generations. Distributions can be displayed as ridgelines, and rates as a function of a numeric variable, such as speech rate. Means and rates can give the same weight to every speaker, and colors can represent a measurement. Plots can also have logarithmic or semitone axes, panels by two variables, several measurements, reference lines and notes, and the categories can be reordered. The data can be displayed behind the predictions of a model, and a script can put several figures on the same page. The manual has a new section with a gallery of plots: see :ref:`plots`.
 
+- **Bayesian mixed models.** LOO-IC and WAIC are more accurate in logistic and count models, and models with many correlated random effects can now be fitted reliably. Some results differ from those of version 1.1.0, including the standard deviations and correlations of the random effects, and Bayes factors. Saved analyses keep their values until the models are fitted again. See :ref:`bayesian-range`.
+
 - **Regular expressions.** Some matches were missed in queries, coding protocols and scripts: with alternatives, as in ``ʃ\w{2}s|d``, and with ``\w+`` or ``\w*`` followed by a diacritic, such as the tilde of a nasal vowel.
 
 - **Unicode 18.0.** Texts follow the latest version of the Unicode standard, with new phonetic letters and diacritics. Regular expressions follow version 17.0.
 
 - **Metadata.** Codes such as ``007`` are no longer rejected when they are imported from a CSV file into a category that contains texts. Exporting metadata no longer replaces an existing file without asking.
 
-- **Scripting.** Values changed with ``set_cell()`` are now saved with the project.
+- **Scripting.** Values changed with ``set_cell()`` are now saved with the project. ``predict()`` now works with a data table that has just been loaded.
 
 1.1.0 (29/12/2026)
 ~~~~~~~~~~~~~~~~~~

@@ -1,0 +1,73 @@
+# =====================================================================
+# test_large_covariance.phon — mixed models with 4 to 9 correlated effects
+# per subject (10 to 47 hyperparameters): SDs and correlations of the
+# random effects, coefficients, LOO-IC, WAIC and log marginal likelihood.
+#
+# The points of the integration over the hyperparameters came from the
+# normal approximation at the mode: in many dimensions, nearly all the
+# weight went to a few of them. They are now taken from a sample of the
+# posterior whose proposal has learnt its shape (SHAPED_FROM in
+# mixed_model.cpp). For the binary and count models, LOO-IC was also 4 to 5
+# too low with 4 effects or more, whose integrals had 3 nodes per effect
+# (SAMPLED_NODES_FROM).
+#
+# References: reference_large_covariance.json, written with the data
+# (test/data/large_covariance/) by gen_reference_large_covariance.R (Stan).
+#
+# Root mean square error of the means of the SDs and of the correlations of
+# the random effects (in posterior SDs), and error of LOO-IC, before and now:
+#   gauss_4   0.03 -0.4   0.02 +0.3
+#   gauss_6   0.14 -1.7   0.02 -0.2
+#   gauss_9   0.29 -0.5   0.02 -0.5
+#   bin_4     0.07 -4.2   0.02 -0.5
+#   pois_5    0.07 -3.1   0.03 -0.0
+#   bin_one   0.05 -2.7   0.02 -0.0
+#   bin_6     0.13 -3.9   0.03 +0.2
+# =====================================================================
+
+import stat_assert
+
+var LC_REF = load_reference(resolve_sibling("reference_large_covariance.json"))["models"]
+
+function large_covariance_prior()
+    var p = Prior()
+    set_fixed(p, 0, 3)
+    set_fixed(p, "Intercept", 0, 5)
+    set_variance(p, "pc", 1, 0.05)
+    set_residual(p, "pc", 1, 0.05)
+    set_lkj(p, 2)
+    return p
+end
+
+# The tolerances cover the error of both programs: that of a mean is 0.02 posterior SD in Stan for an effective size of 2,500,
+# and 3 times that for the bounds of an interval.
+function large_covariance_check(name as String)
+    var rf = LC_REF[name]
+    var m = fit(rf["formula"], load(resolve_data_path("large_covariance/" & name & ".tsv")), rf["family"], large_covariance_prior())
+    for i, h in m.hyper_names do
+        var post = rf["hyper"][h]
+        check(name & ": mean of " & h & ", in posterior SDs", (m.hyper_posterior_mean[i] - post[1]) / post[2], 0, 0, 0.12)
+        check(name & ": SD of " & h & ", relative error", m.hyper_posterior_sd[i] / post[2] - 1, 0, 0, 0.1)
+        check(name & ": lower bound of " & h & ", in posterior SDs", (m.hyper_ci_lower[i] - post[3]) / post[2], 0, 0, 0.35)
+        check(name & ": upper bound of " & h & ", in posterior SDs", (m.hyper_ci_upper[i] - post[4]) / post[2], 0, 0, 0.35)
+    end
+    for i, b in m.coef_names do
+        var post = rf["coef"][b]
+        check(name & ": mean of " & b & ", in posterior SDs", (m.posterior_mean[i] - post[1]) / post[2], 0, 0, 0.08)
+        check(name & ": SD of " & b & ", relative error", m.posterior_sd[i] / post[2] - 1, 0, 0, 0.08)
+    end
+    check(name & ": LOO-IC", m.loo_ic, rf["loo_ic"], 0, 1.5)
+    check(name & ": WAIC", m.waic, rf["waic"], 0, 1.5)
+    check(name & ": Monte Carlo error of LOO-IC", m.mcse_loo, 0.5, 0, 0.49)
+    check(name & ": effective size of the points, over 1,024", m.integration_ess / 1024, 0.8, 0, 0.25)
+    if contains(rf, "log_marginal") then
+        check(name & ": log marginal likelihood", m.log_marginal, rf["log_marginal"], 0, 0.05)
+        check(name & ": its Monte Carlo error", m.log_marginal_se, 0.02, 0, 0.0199)
+    end
+end
+
+start_section("MODELS WITH MANY CORRELATED RANDOM EFFECTS (STAN)")
+for name in ["gauss_4", "gauss_6", "gauss_9", "bin_4", "pois_5", "bin_one", "bin_6"] do
+    large_covariance_check(name)
+end
+end_section()

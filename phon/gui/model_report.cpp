@@ -548,7 +548,7 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 	if (bayes)
 	{
 		if (std::isfinite(m.loo_ic))
-			tiles.push_back({tr("LOO-IC"), num(m.loo_ic, 1), QString(), tr("p_LOO %1").arg(num(m.p_loo, 1)),
+			tiles.push_back({tr("LOO-IC"), num(m.loo_ic, 1), QString(), tr("p_LOO %1").arg(num(m.p_loo, 1)) + (m.mcse_loo >= stats::LOO_ERROR_SHOWN ? tr("; Monte Carlo SE %1").arg(num(m.mcse_loo, 1)) : QString()),
 			                 tr("Leave-one-out information criterion (PSIS-LOO): lower predicts better.")});
 		if (std::isfinite(m.waic))
 			tiles.push_back({tr("WAIC"), num(m.waic, 1), QString(), tr("p_WAIC %1").arg(num(m.p_waic, 1)),

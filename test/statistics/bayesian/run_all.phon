@@ -107,6 +107,10 @@ import test_loo_mixed
 # over by quadrature.
 import test_loo_several
 
+# Terms of 4 to 9 correlated effects (2027-01-01): SDs, correlations, LOO-IC
+# and log marginal likelihood; references from Stan.
+import test_large_covariance
+
 # Mixed models (fix batch 18, audit A5a-F3): the posterior of the variance
 # and dispersion parameters with the fixed effects integrated out, against
 # exact references from R; (1|g) against s(g, bs=re); the log marginal

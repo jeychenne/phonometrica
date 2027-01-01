@@ -1123,6 +1123,7 @@ void Analysis::write()
 		add_data_node(mn, "LOOIC", format_scalar(m.loo_ic));
 		add_data_node(mn, "PLOO", format_scalar(m.p_loo));
 		add_data_node(mn, "SELOO", format_scalar(m.se_loo));
+		if (!std::isnan(m.mcse_loo)) add_data_node(mn, "MCSELOO", format_scalar(m.mcse_loo));
 		if (!m.elpd_loo_i.empty())
 			add_array_node(mn, "ElpdLooI", m.elpd_loo_i);
 		if (!m.pareto_k.empty())
@@ -1725,6 +1726,7 @@ void Analysis::load()
 					else if (name == "LOOIC")    m.loo_ic = parse_double_safe(text);
 					else if (name == "PLOO")     m.p_loo = parse_double_safe(text);
 					else if (name == "SELOO")    m.se_loo = parse_double_safe(text);
+					else if (name == "MCSELOO")  m.mcse_loo = parse_double_safe(text);
 					else if (name == "ElpdLooI") m.elpd_loo_i = read_array_values(field);
 					else if (name == "ParetoK")  m.pareto_k = read_array_values(field);
 					else if (name == "ParetoKThreshold") m.pareto_k_threshold = parse_double_safe(text);
@@ -2401,7 +2403,7 @@ void Analysis::load()
 				{
 					m.pareto_k = Array<double>();
 					m.elpd_loo_i = Array<double>();
-					m.loo_ic = m.p_loo = m.se_loo = std::nan("");
+					m.loo_ic = m.p_loo = m.se_loo = m.mcse_loo = std::nan("");
 				}
 				// A frequentist GAM saved without its method was fitted by GCV/UBRE,
 				// the default of the versions that did not save it.

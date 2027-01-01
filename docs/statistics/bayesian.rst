@@ -156,13 +156,15 @@ model. The following table indicates the types of models that can be reported as
    * - **Can be reported as they are**
      - Models without random effects; models with one random term and up to three correlated effects, or with crossed terms up to
        ``(1 + x | Speaker) + (1 | Word)``; GAMs with random intercepts. In the negative binomial, beta and Student *t* families,
-       up to two correlated effects per term
+       up to two correlated effects per term. Gaussian models with up to nine correlated effects per speaker, binomial models with up
+       to six, and Poisson models with up to five
    * - **Confirm important results**
      - Models with a more complex random structure; GAMs with random smooths or difference smooths; Student *t* models with
        :math:`\nu` close to 2; separated data; standard deviations of crossed random effects in beta and Student *t* models;
        comparisons of beta and Student *t* models with crossed random effects
    * - **Use another program**
-     - Models with many correlated random effects per speaker (more than four or so)
+     - Negative binomial, beta and Student *t* models with many correlated random effects per speaker (more than four or so), and
+       models of the other families with more than ten or so
 
 For the models in the first group, the estimates were compared with exact results or with Stan: the posterior means differ by a small
 fraction of a posterior standard deviation, and the standard deviations by a few percent at most (see :ref:`stat-validation`).

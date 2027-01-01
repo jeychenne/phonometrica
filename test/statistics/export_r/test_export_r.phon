@@ -821,7 +821,8 @@ expect_in_file("bayes_rs_gaussian", "fit_bayes.R", "Z = model.matrix(~ 1 + year,
 expect_in_file("bayes_rs_gaussian", "fit_bayes.R", "numeric = list(character(0), c(\"year\"), c(\"dur\")),")
 expect_in_file("bayes_rs_gaussian", "fit_bayes.R", "init = .init(sdat)")
 expect_not_in_file("bayes_re_slope", "fit_bayes.R", ".init(sdat)")
-expect_in_file("bayes_rs_gaussian", "fit_bayes.R", "have 10 variance and correlation parameters")
+# 10 variance and correlation parameters, compared with Stan for a Gaussian response: no note on their number.
+expect_not_in_file("bayes_rs_gaussian", "fit_bayes.R", "have 10 variance and correlation parameters")
 expect_in_file("bayes_rs_gaussian", "README.txt", "T_k has ones on")
 # The other families: (1 + year | g).
 export_bayes("bayes_rs_binomial", fit("v ~ year + (1 + year | g)", rs, "binomial", Prior()), rs)

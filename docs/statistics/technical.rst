@@ -388,11 +388,13 @@ The values used in the third step depend on the number :math:`d` of hyperparamet
      - Regular grid, with steps of a quarter of a standard deviation
    * - 2
      - Two-dimensional grid, with steps of half a standard deviation
-   * - 3 or more
+   * - 3 to 9
      - Importance sampling with :math:`256 + 128\,d` points (at most 1024): 70% from the densities along each axis, and 30% from a
        multivariate *t* distribution with 5 degrees of freedom. The largest weights are truncated (Ionides, 2008)
+   * - 10 or more
+     - 1024 points taken from a sample that is adapted to the shape of the posterior distribution (see below)
 
-With three or more hyperparameters, these points are sufficient for the coefficients, but not for the hyperparameters themselves. In
+With three to nine hyperparameters, these points are sufficient for the coefficients, but not for the hyperparameters themselves. In
 particular, if a grouping factor has only a few levels (e.g. five vowels), the posterior distribution of its standard deviations has a
 long right tail, in which very few points fall. The posterior density alone is therefore evaluated at additional values, drawn from
 Student *t* distributions with 5 degrees of freedom centered on the first points, in proportion to their weights, and later on the
@@ -403,6 +405,17 @@ deviation (and of the other parameters of the family) is below 5% of its posteri
 number of points in the table, or less for a large model. The weights of the first points, over which the coefficients are averaged,
 are then adjusted so that the means of the variances and covariances of the random effects, on which the standard deviations of the
 coefficients depend, agree with the additional values.
+
+With ten or more hyperparameters, e.g. with four correlated effects per speaker, a distribution centered on the mode is not efficient:
+nearly all the weight goes to a few points. The posterior density alone is therefore evaluated first, in successive rounds of :math:`256 +
+32\,d` values (3 to 15 rounds). Each round is drawn from a multivariate *t* distribution with 20 degrees of freedom, whose coordinates are
+transformed so that each hyperparameter has the same marginal distribution as in the values obtained so far (adaptive importance sampling;
+Cappé et al., 2004; Cornuet et al., 2012). In particular, the logarithm of a standard deviation that is close to zero has a long left
+tail. A new sample is then drawn from the last distribution: the means, the standard deviations and the intervals of the hyperparameters,
+as well as the marginal likelihood, are calculated from it. Finally, 1024 points are taken from this sample in proportion to their
+weights, and the coefficients are averaged over them. The results were compared with those of Stan for models with up to nine correlated
+effects per speaker (52 hyperparameters): the means of the standard deviations and of the correlations of the random effects differ by
+0.02 to 0.03 posterior standard deviations on average.
 
 Since the random numbers have a fixed seed, the results are reproducible. With three or more hyperparameters, however, they contain a
 sampling error: typically 1% to 3% for the standard deviations of the coefficients, and less than a tenth of a posterior standard
@@ -539,6 +552,14 @@ model with five observations per level in both terms, where some values of :math
 observations, or more than 1,500 coefficients and random effects besides those of the integrated term, the analytical approximation is
 used instead. It is less accurate (its LOO-IC was 17 higher than that of the draws with 20,000 observations), and models with different
 random terms should then be compared with caution.
+
+If the integrated term has four or more correlated effects, a grid would have too many nodes, or too few per effect. The integrals are
+therefore estimated with random nodes, which are different for each speaker in each draw, so that their errors do not accumulate (Andrieu
+& Roberts, 2009). Models with a single term of this size are treated in the same way.
+
+**Monte Carlo error of LOO-IC.** If LOO-IC is computed from draws, or from sampled values of the hyperparameters, its value contains a
+Monte Carlo error, which the standard error of a difference between models does not include. It is estimated from 32 batches of draws,
+displayed next to LOO-IC from 0.5, and mentioned in a comparison of models if it is not negligible.
 
 **Log marginal likelihood.** It is the integral over the hyperparameters that is computed for the estimation. With three or more
 hyperparameters, and in GAMs, it contains a Monte Carlo error, which is displayed. For binomial, Poisson and negative binomial models,
