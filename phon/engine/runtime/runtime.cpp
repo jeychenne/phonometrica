@@ -773,6 +773,7 @@ void init_runtime()
 		register_thread_class();
 		register_builtins();
 		register_math_lib();
+		register_random_lib();
 		register_string_lib();
 		register_list_lib();
 		register_table_lib();

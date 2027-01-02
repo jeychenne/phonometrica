@@ -41,9 +41,56 @@ Round a number down or up: ``floor(3.7)`` is 3, and ``ceil(3.2)`` is 4. They als
 
 ------------
 
-.. function:: random()
+Random numbers
+--------------
 
-Returns a random number between 0 (included) and 1 (excluded).
+.. function:: random([n as Integer])
+              random([n as Integer,] distribution as String [, options as Table])
+
+Returns a random number between 0 (included) and 1 (excluded) or, with the name of a ``distribution``, a number drawn from this distribution. If ``n`` is given, the result is an array of ``n`` independent numbers.
+
+The names of the distributions and of their parameters are the same as those of the :ref:`model families <stat-model-families>`, when there is an equivalent:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Distribution
+     - Parameters
+   * - ``"uniform"``
+     - ``min`` (0 by default) and ``max`` (1 by default)
+   * - ``"gaussian"``
+     - ``mean`` (0 by default) and ``sd``, the standard deviation (1 by default)
+   * - ``"student"``
+     - ``mean`` (0 by default), ``sigma``, the scale (1 by default), and ``nu``, the degrees of freedom
+   * - ``"binomial"``
+     - ``p``, the probability of obtaining 1 rather than 0
+   * - ``"poisson"``
+     - ``mean``
+   * - ``"negbin"``
+     - ``mean`` and ``theta``. The variance is ``mean + mean ^ 2 / theta``
+   * - ``"beta"``
+     - ``mean``, between 0 and 1, and ``phi``, the precision
+   * - ``"gamma"``
+     - ``shape`` and ``rate`` (1 by default)
+
+A parameter without a default value must be given. It can be an array, which contains one value per number to draw. This makes it possible to simulate data, for example in order to estimate the power of an experiment. The following script simulates the F1 of 20 speakers for two vowels whose means differ by 40 Hz:
+
+.. code:: phon
+
+    set_seed(42)
+    var speaker = random(20, "gaussian", mean = 500, sd = 30)      # mean of each speaker
+    var closed = random("gaussian", mean = speaker, sd = 50)
+    var open = random("gaussian", mean = speaker + 40, sd = 50)
+    print(round(mean(open - closed), 1))
+
+------------
+
+.. function:: set_seed(seed as Integer)
+
+Chooses the starting point of the random numbers, so that a script always yields the same results. After ``set_seed(42)``, for instance, the sequence of numbers is the same each time the script is run, on all systems (the last decimals can differ). It applies to all the functions that use random numbers, i.e. :func:`random`, :func:`shuffle`, :func:`sample` and :func:`get_draws`, until the end of the session.
+
+If a script does not call this function, its random numbers are different each time. The results of :func:`parallel_map` can also be reproduced, regardless of the number of cores. The function :func:`dharma` has its own option ``seed``.
 
 
 Constants

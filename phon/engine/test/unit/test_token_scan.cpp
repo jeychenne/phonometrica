@@ -244,6 +244,8 @@ TEST_CASE("token scan: folds")
 	CHECK_TEXT(levels("for i = 1 to 3 do\n\twhile b do\n\t\tc()\n\tend\nend"), "0+ 1+ 2 2 1");
 	// Nothing to fold on one line.
 	CHECK_TEXT(levels("if a then b() end\nvar x = [y for y in z]\ndebug print(1)\noption debug"), "0 0 0 0");
+	// A conditional expression in a counted comprehension has an `end`, unlike the filter.
+	CHECK_TEXT(levels("var x = [y for y = if a then 1 else 2 end to if a then 3 else 4 end if y > 1]\ndebug print(1)"), "0 0");
 	CHECK_TEXT(levels("debug\n\tprint(1)\nend\nx()"), "0+ 1 1 0");
 	// Lists, function arguments, strings, comments.
 	CHECK_TEXT(levels("var x = [\n\t1,\n\t2\n]\ny()"), "0+ 1 1 1 0");

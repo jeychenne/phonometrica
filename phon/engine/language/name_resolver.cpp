@@ -802,6 +802,9 @@ private:
 		{
 			auto *c = node->as<ListComprehension>();
 			walk(c->collection.get());
+			walk(c->start.get());
+			walk(c->stop.get());
+			walk(c->step.get());
 			block([&] {
 				int token = token_from(c->yield_expr->end_line, c->yield_expr->end_column) + 1; // after `for`
 				if (c->key != NO_SYMBOL)

@@ -155,6 +155,9 @@ struct ListLiteral final : Ast
 //   both set                        — `if cond else e`: yield when cond holds, else `e`,
 //                                     so the result length equals the iteration count
 //
+// `[ yield for value = start to stop step s ]` goes through numbers, like the counted loop: `start` and `stop` are then
+// set (`step` is optional), and `collection` is null.
+//
 // Loop variables are always by value: a comprehension accepts no `ref`, because the
 // variable only feeds the yield expression and is never a write target.
 struct ListComprehension final : Ast
@@ -168,6 +171,7 @@ struct ListComprehension final : Ast
 	AutoAst yield_expr;
 	Symbol key, value;
 	AutoAst collection, filter, else_expr;
+	AutoAst start, stop, step;
 };
 
 // `@[a, b, c]` (1-D) or `@[a, b; c, d]` (2-D, `;` separates rows) — a numeric NumArray

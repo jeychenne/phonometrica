@@ -19,9 +19,9 @@
 #include <vector>
 #include <Eigen/Dense>
 #include <phon/statistics/model.hpp>
-#include <phon/statistics/sampling.hpp>
+#include <phon/engine/base/random_stream.hpp>
 
-// Included only by files compiled with -ffp-contract=off (CMakeLists.txt; see sampling.hpp).
+// Included only by files compiled with -ffp-contract=off (CMakeLists.txt; see random_stream.hpp).
 
 namespace phonometrica::stats {
 

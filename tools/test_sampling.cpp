@@ -1,7 +1,7 @@
 // Phonometrica — ctest sampling_streams (audit A8-F10).
 // Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
-// The random streams and samplers of phon/statistics/sampling.hpp:
+// The random streams and samplers of phon/engine/base/random_stream.hpp:
 //   - std::mt19937_64 against the value the C++ standard prescribes;
 //   - the first draws of every sampler from a fixed stream, so that a change of algorithm, of the order of the
 //     draws or of platform behaviour is seen: integer and uniform draws exactly, continuous draws to 1e-12 (they
@@ -15,9 +15,9 @@
 #include <functional>
 #include <string>
 #include <vector>
-#include <phon/statistics/sampling.hpp>
+#include <phon/engine/base/random_stream.hpp>
 
-using namespace phonometrica::stats;
+using namespace phonometrica;
 
 static int g_failures = 0;
 
@@ -113,6 +113,13 @@ int main()
 	}
 	moments("Bernoulli(0.02)", [](RandomStream &r) { return r.bernoulli(0.02); }, 0.02, 0.02 * 0.98, k++);
 
+	moments("below(6)", [](RandomStream &r) { return double(r.below(6)); }, 2.5, 35.0 / 12.0, 100);
+	{
+		RandomStream r(1);
+		bool ok = true;
+		for (int i = 0; i < 1000; i++) ok = ok && r.below(3) < 3 && r.below(1) == 0;
+		check(ok, "below(n) is less than n");
+	}
 	// log_gamma_fn: log(k!) at a few points against the exact values.
 	check(std::fabs(log_gamma_fn(11.0) - std::log(3628800.0)) < 1e-12, "log_gamma_fn(11) = log(10!)");
 	check(std::fabs(log_gamma_fn(0.5) - 0.5 * std::log(M_PI)) < 1e-13, "log_gamma_fn(1/2) = log(sqrt(pi))");

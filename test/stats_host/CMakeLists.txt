@@ -34,7 +34,9 @@ add_executable(phon_stats
     ${CMAKE_SOURCE_DIR}/phon/statistics/posthoc_text.cpp
     ${CMAKE_SOURCE_DIR}/phon/statistics/scaled_residuals.cpp
     ${CMAKE_SOURCE_DIR}/phon/statistics/posterior_predictive.cpp
-    ${CMAKE_SOURCE_DIR}/phon/statistics/sampling.cpp
+    ${CMAKE_SOURCE_DIR}/phon/statistics/posterior_draws.cpp
+    ${CMAKE_SOURCE_DIR}/phon/statistics/random_effects.cpp
+    ${CMAKE_SOURCE_DIR}/phon/application/model_functions.cpp
     ${CMAKE_SOURCE_DIR}/phon/utils/matrix.cpp
     ${CMAKE_SOURCE_DIR}/phon/utils/atomic_file.cpp
 )
@@ -46,13 +48,13 @@ target_include_directories(phon_stats BEFORE PRIVATE
 )
 
 target_link_libraries(phon_stats PRIVATE phon_engine)
-# The samplers, the scaled residuals and the posterior predictive check are computed without fused multiply-adds, so that
-# a seed gives the same draws on every processor (phon/statistics/sampling.hpp; the same flags in the top-level
+# The scaled residuals and the posterior predictive check are computed without fused multiply-adds, so that
+# a seed gives the same draws on every processor (phon/engine/base/random_stream.hpp; the same flags in the top-level
 # CMakeLists.txt).
 if(NOT MSVC)
-    set_source_files_properties(${CMAKE_SOURCE_DIR}/phon/statistics/sampling.cpp
-                                ${CMAKE_SOURCE_DIR}/phon/statistics/scaled_residuals.cpp
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/phon/statistics/scaled_residuals.cpp
                                 ${CMAKE_SOURCE_DIR}/phon/statistics/posterior_predictive.cpp
+                                ${CMAKE_SOURCE_DIR}/phon/statistics/posterior_draws.cpp
                                 PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 set_target_properties(phon_stats PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
@@ -101,9 +103,9 @@ target_include_directories(test_component_covariances BEFORE PRIVATE
 )
 set_target_properties(test_component_covariances PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
-# ctest case sampling_streams (audit A8-F10): the random streams and samplers of phon/statistics/sampling.hpp (fixed
+# ctest case sampling_streams (audit A8-F10): the random streams and samplers of phon/engine/base/random_stream.hpp (fixed
 # draws, moments, the standard's value of std::mt19937_64). Excluded from a plain build; build_test_binaries builds it.
 add_executable(test_sampling EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/test_sampling.cpp
-               ${CMAKE_SOURCE_DIR}/phon/statistics/sampling.cpp)
+               ${CMAKE_SOURCE_DIR}/phon/engine/base/random_stream.cpp)
 target_include_directories(test_sampling BEFORE PRIVATE ${CMAKE_SOURCE_DIR})
 set_target_properties(test_sampling PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

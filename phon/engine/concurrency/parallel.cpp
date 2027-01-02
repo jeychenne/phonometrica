@@ -83,12 +83,16 @@ void freeze_generic_constants(GenericFunction *g, void *iso)
 
 // --- workers -----------------------------------------------------------------------
 
+// Kind of the random streams of the items (random_stream.hpp, stream_key): an ASCII word.
+constexpr uint64_t STREAM_PARALLEL_MAP = 0x7061726d61707321ull; // "parmaps!"
+
 struct MapWorker
 {
 	Value callee = Value::make_null();
 	Vector<Variant> slots;    // its copy of the module values it may use
 	std::shared_ptr<const ThreadModuleInfo> module;
 	Isolate *parent = nullptr;
+	uint64_t random_key = 0;  // the key of the call, from which each item has its random numbers
 	Value *inputs = nullptr;  // shared; this worker owns [lo, hi)
 	Value *results = nullptr; // shared; this worker writes [lo, hi)
 	intptr_t lo = 0;
@@ -112,6 +116,8 @@ void map_worker_main(MapWorker *w)
 	{
 		for (intptr_t i = w->lo; i < w->hi; ++i)
 		{
+			// A stream per item, and not per worker: the numbers must not depend on the number of cores.
+			iso.seed_random(stream_key(w->random_key, STREAM_PARALLEL_MAP, static_cast<uint64_t>(i)));
 			Value r = run_callable(iso, w->callee, &w->inputs[i], 1);
 			w->results[i] = transfer_across_threads(iso, r);
 			if (r.is_cell())
@@ -237,12 +243,14 @@ List vm_parallel_map(Isolate &main_iso, Value callee, const List &input, int lin
 	intptr_t chunk = n / P;
 	intptr_t rem = n % P;
 	intptr_t base = 0;
+	const uint64_t random_key = main_iso.random().bits();
 	for (intptr_t j = 0; j < P; ++j)
 	{
 		intptr_t len = chunk + (j < rem ? 1 : 0);
 		MapWorker &w = workers[static_cast<size_t>(j)];
 		w.callee = callee;
 		w.parent = &main_iso;
+		w.random_key = random_key;
 		w.slots = snapshot.copy();
 		w.inputs = inputs;
 		w.results = results;

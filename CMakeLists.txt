@@ -258,11 +258,13 @@ if(WITH_APPLICATION)
     )
 
     add_library(phon-app STATIC ${APP_SOURCES} ${VENDOR_APP_SOURCES} ${UTILS_SOURCES})
-    # The samplers, the scaled residuals and the posterior predictive check are computed without fused multiply-adds, so
-    # that a seed gives the same draws on every processor (phon/statistics/sampling.hpp; the same in test/stats_host).
+    # The scaled residuals and the posterior predictive check are computed without fused multiply-adds, so
+    # that a seed gives the same draws on every processor (phon/engine/base/random_stream.hpp; the same in test/stats_host and, for
+    # the samplers, in phon/engine).
     if(NOT MSVC)
-        set_source_files_properties(phon/statistics/sampling.cpp phon/statistics/scaled_residuals.cpp
+        set_source_files_properties(phon/statistics/scaled_residuals.cpp
                                     phon/statistics/posterior_predictive.cpp
+                                    phon/statistics/posterior_draws.cpp
                                     PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()
     set_property(TARGET phon-app PROPERTY POSITION_INDEPENDENT_CODE ON)
@@ -847,8 +849,8 @@ set_tests_properties(version PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 
 # Timing guard of the Gaussian linear model (audit A2-F14): a fit with n = 20000 and p = 401 took 113 s when the
 # covariance was recomputed once per coefficient, and takes about a second now (see
-# test/statistics/frequentist/test_lm_timing.phon, which also checks the estimates against R). Phon scripts have no
-# clock, so the limit is ctest's.
+# test/statistics/frequentist/test_lm_timing.phon, which also checks the estimates against R). The
+# limit is ctest's.
 if(TARGET phon_stats)
     add_test(NAME stats_lm_timing
              COMMAND phon_stats -I ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/lib

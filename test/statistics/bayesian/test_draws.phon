@@ -1,0 +1,153 @@
+# =====================================================================
+# test_draws.phon — get_draws(), linear_combination() and the arrays of Bayesian models
+# =====================================================================
+# The draws must have the distribution that the coefficient table
+# summarises (mean, SD, 95 % interval and pd), for every kind of posterior:
+# a mixture over the hyperparameters, the weighted draws of binomial and
+# Poisson models and of non-Gaussian GAMs, and the normal distribution of the
+# levels of a random-effect smooth. The draws of two coefficients must also have the
+# right covariance, so that the SD of their difference is that of vcov.
+# With 20,000 draws, the Monte Carlo error is 0.007 SD for a mean and about
+# 0.019 SD for a limit of the interval; the models that keep weighted draws have at most
+# 8,000 of them (up to 0.13 SD for the limits, see test_glm_posthoc.phon).
+# Data: ../../data/ppc/ppc.tsv and ../../data/glm_posthoc.
+# =====================================================================
+
+import stat_assert
+
+var dr_data = load(resolve_data_path("ppc/ppc.tsv"))
+var DR_N = 20000
+
+start_section("Draws from the posterior distribution")
+
+function dr_true(label as String, condition)
+    if condition then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+# Mean, SD, quantiles 2.5 % and 97.5 %, and proportion of positive values.
+function dr_summary(x as Array)
+    var n = len(x)
+    var m = sum(x) / n
+    var sorted = [v for v in x]
+    sort(sorted)
+    var positive = 0
+    for v in sorted do
+        if v > 0 then
+            positive += 1
+        end
+    end
+    return [m, sqrt(sum((x - m) * (x - m)) / (n - 1)), sorted[to_int(0.025 * n)], sorted[to_int(0.975 * n)], positive / n]
+end
+
+function dr_check(tag as String, m, limit_tol as Number = 0.08, hyper_tol as Number = 0.3, diff_tol as Number = 0.13, rope_tol as Number = 0.03)
+    set_seed(1)
+    var d = get_draws(m, DR_N)
+    check_int(tag & ": number of draws", d.nrow, DR_N)
+    var p = len(m.coef_names)
+    for j, name in m.coef_names do
+        var label = tag & ", " & name
+        dr_true(label & ": name of the column", d.headers[j] == name)
+        var s = dr_summary(get_column(d, name))
+        var sd = m.posterior_sd[j]
+        check(label & ": mean", (s[1] - m.posterior_mean[j]) / sd, 0, 0, 0.04)
+        check(label & ": SD", s[2] / sd, 1, 0, 0.03)
+        if not is_nan(m.ci_lower[j]) then
+            check(label & ": lower limit", (s[3] - m.ci_lower[j]) / sd, 0, 0, limit_tol)
+            check(label & ": upper limit", (s[4] - m.ci_upper[j]) / sd, 0, 0, limit_tol)
+            check(label & ": pd", max(s[5], 1 - s[5]), m.pd[j], 0, 0.015)
+        end
+    end
+    # Difference between each coefficient and the next one
+    for j = 1 to p - 1 do
+        var l = zeros(p)
+        l[j] = 1
+        l[j + 1] = -1
+        var r = linear_combination(m, l, rope = [-0.1, 0.1])
+        var diff = get_column(d, m.coef_names[j]) - get_column(d, m.coef_names[j + 1])
+        var s = dr_summary(diff)
+        check(tag & ", difference {j}: mean", (s[1] - r["estimate"]) / r["se"], 0, 0, 0.04)
+        check(tag & ", difference {j}: SD", s[2] / r["se"], 1, 0, 0.03)
+        check(tag & ", difference {j}: lower limit", (s[3] - r["lower"]) / r["se"], 0, 0, max(limit_tol, diff_tol))
+        var inside = len([v for v in diff if v >= -0.1 and v <= 0.1]) / DR_N
+        check(tag & ", difference {j}: rope", inside, r["rope"], 0, rope_tol)
+    end
+    # Other parameters. They only take the values of the integration points.
+    for j = p + 1 to d.ncol do
+        var name = d.headers[j]
+        var k = find(m.hyper_names, name)
+        if k == 0 then
+            record_fail(tag & ": " & name & " is not a parameter of the model")
+        else
+            var s = dr_summary(get_column(d, name))
+            var sd = m.hyper_posterior_sd[k]
+            check(tag & ", " & name & ": mean", (s[1] - m.hyper_posterior_mean[k]) / sd, 0, 0, 0.1)
+            check(tag & ", " & name & ": SD", s[2] / sd, 1, 0, 0.1)
+            check(tag & ", " & name & ": lower limit", (s[3] - m.hyper_ci_lower[k]) / sd, 0, 0, hyper_tol)
+            check(tag & ", " & name & ": upper limit", (s[4] - m.hyper_ci_upper[k]) / sd, 0, 0, hyper_tol)
+        end
+    end
+    return d
+end
+
+var dr_lm = dr_check("gaussian", fit("gaussian ~ a + durc", dr_data, Prior()))
+dr_true("gaussian: residual SD", dr_lm.headers[dr_lm.ncol] == "sd(residual)")
+var dr_mixed = dr_check("mixed", fit("gaussian ~ a + (1 + durc | g)", dr_data, Prior()))
+check_int("mixed: parameters", dr_mixed.ncol, 3 + 2 + 1 + 1)
+dr_check("negbin, mixed", fit("negbin ~ a + (1 | g)", dr_data, "negbin", Prior()))
+# nu has a long upper tail, for which the integration points are far apart (measured: 0.66 SD for the upper limit).
+dr_check("student", fit("student ~ a", dr_data, "student", Prior()), hyper_tol = 0.8)
+dr_check("beta", fit("beta ~ a", dr_data, "beta", Prior()))
+dr_check("binomial, mixed", fit("binomial ~ a + (1 | g)", dr_data, "binomial", Prior()))
+var dr_binary = load(resolve_data_path("glm_posthoc/binary.tsv"))
+var dr_glm = fit("y ~ g + x", dr_binary, "binomial", Prior())
+var dr_glm_draws = dr_check("binomial", dr_glm, limit_tol = 0.15)
+check_int("binomial: coefficients only", dr_glm_draws.ncol, 4)
+dr_check("gam", fit("gaussian_s ~ a + s(x) + s(g, bs=re)", dr_data, Prior()))
+# The levels are drawn from a normal distribution, whereas the posterior of those of w, whose SD is close to 0, has a
+# sharper peak (measured: 0.14 SD for a limit, 0.05 for the probability of the region).
+dr_check("gam, two factors", fit("gaussian_s ~ a + s(g, bs=re) + s(w, bs=re)", dr_data, Prior()), diff_tol = 0.25, rope_tol = 0.08)
+dr_check("gam, poisson", fit("poisson_s ~ a + s(x)", dr_data, "poisson", Prior()), limit_tol = 0.15)
+
+# ── The same seed gives the same draws, and two calls give different ones ──
+set_seed(7)
+var dr_a = get_column(get_draws(dr_glm, 50), "x")
+var dr_b = get_column(get_draws(dr_glm, 50), "x")
+set_seed(7)
+dr_true("seed", dr_a == get_column(get_draws(dr_glm, 50), "x"))
+dr_true("two calls", dr_a != dr_b)
+check_int("default number of draws", get_draws(dr_glm).nrow, 4000)
+
+# ── The arrays of a GAM have one value per coefficient ──
+var dr_gam = fit("gaussian_s ~ a + s(x)", dr_data, Prior())
+for name, values in { "posterior_mean": dr_gam.posterior_mean, "posterior_sd": dr_gam.posterior_sd, "posterior_median": dr_gam.posterior_median, "posterior_mode": dr_gam.posterior_mode, "ci_lower": dr_gam.ci_lower, "ci_upper": dr_gam.ci_upper, "pd": dr_gam.pd } do
+    check_int("gam: length of " & name, len(values), len(dr_gam.coef_names))
+end
+check("gam: posterior mean of a basis function", dr_gam.posterior_mean[5], get_coef(dr_gam)[5], 1e-12, 0)
+dr_true("gam: no interval for a basis function", is_nan(dr_gam.ci_lower[5]) and is_nan(dr_gam.pd[5]) and not is_nan(dr_gam.pd[3]))
+
+# ── fit(): options after the prior ──
+var dr_prior = Prior()
+set_fixed(dr_prior, 0, 0.5)
+var dr_1 = fit("binomial ~ a", dr_data, "binomial", dr_prior, contrasts = "sum")
+var dr_2 = fit("binomial ~ a", dr_data, "binomial", prior = dr_prior, contrasts = "sum")
+dr_true("options after the prior", dr_1.coef_names == dr_2.coef_names and dr_1.posterior_mean == dr_2.posterior_mean)
+var dr_3 = fit("gaussian ~ a", dr_data, dr_prior, { "reference_levels": { "a": "a2" } })
+dr_true("options after the prior, gaussian", dr_3.coef_names[2] == "a[a1]")
+
+function dr_error(f as Function)
+    try
+        f()
+    catch e
+        return e.message
+    end
+    return "no error"
+end
+dr_true("prior given twice", contains(dr_error(function() fit("gaussian ~ a", dr_data, dr_prior, prior = dr_prior) end), "given twice"))
+dr_true("number of draws", contains(dr_error(function() get_draws(dr_glm, 0) end), "at least 1"))
+dr_true("limits of the rope", contains(dr_error(function() linear_combination(dr_glm, { "x": 1 }, rope = [1, -1]) end), "ascending order"))
+
+end_section()

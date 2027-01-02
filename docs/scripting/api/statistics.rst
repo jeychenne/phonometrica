@@ -126,7 +126,7 @@ Models
 ------
 
 .. function:: fit(formula, data [, family] [, options as Table])
-              fit(formula, data [, family], prior)
+              fit(formula, data [, family], prior [, options as Table])
 
 Fits a model and returns a ``Model``, whose content is described in :ref:`model-fields`. The formula follows the syntax of R (see :ref:`stat-formulas`); a name that contains spaces or parentheses must be written between single quotes, as in ``"'log(Duration)' ~ Vowel"``. ``data`` is a dataset or a concordance. With a ``prior``, the model is
 :ref:`Bayesian <scripting-bayesian>`.
@@ -165,6 +165,7 @@ See :ref:`stat-model-families` for more details on the families.
    var m2 = fit("F1 ~ Vowel + (1 | Speaker)", data, reference_levels = { "Vowel": "i" })
    var m3 = fit("F1 ~ Vowel * Gender", data, contrasts = "sum")
    var m4 = fit("Realized ~ Position + (1 | Speaker)", data, "binomial", quadrature = 25)
+   var m5 = fit("F1 ~ Vowel * Gender", data, Prior(), contrasts = "sum")
 
 .. list-table:: Options
    :header-rows: 1
@@ -186,7 +187,7 @@ See :ref:`stat-model-families` for more details on the families.
      - Number of nodes, from 1 to 101, of the :ref:`adaptive quadrature <adaptive-quadrature>` of the likelihood, for a binomial, Poisson or negative binomial model with one random term that has a single effect per group, such as
        ``(1 | Speaker)``. The default (1) is the Laplace approximation.
    * - ``prior``
-     - Prior of a Bayesian model. It can only be combined with ``reference_levels``, ``contrasts`` and ``max_iter``.
+     - Prior of a Bayesian model, which can also be given before the options. It can only be combined with ``reference_levels``, ``contrasts`` and ``max_iter``.
    * - ``rho``
      - :ref:`AR(1) residuals <ar1-residuals>` of a Gaussian GAM: the correlation, between -1 and 1, or ``"auto"`` to estimate it
    * - ``series``
@@ -213,7 +214,7 @@ Displays the summary of a model: its coefficients, the :ref:`tests of its terms 
 
 .. function:: get_coef(model)
 
-Returns the coefficients of the fixed effects in an ``Array``. Their names are in the field ``coef_names``, in the same order.
+Returns the coefficients of the fixed effects in an ``Array``. Their names are in the field ``coef_names``, in the same order. In a model with smooth terms, the coefficients of the basis functions come after those of the other predictors.
 
 .. code:: phon
 
@@ -222,6 +223,68 @@ Returns the coefficients of the fixed effects in an ``Array``. Their names are i
    for i, name in m.coef_names do
        print(name, round(beta[i], 1), round(m.p[i], 4))
    end
+
+------------
+
+.. function:: get_random_effects(model [, group as String])
+
+Returns the :ref:`random effects of each group <stat-random-effects-of-each-group>`, for example the deviation of each speaker from the population, for all the grouping factors or for ``group`` alone. The result is a ``Dataset``, which is not added to the project, with the columns ``Group``, ``Level``, ``Term``, ``Estimate`` and ``SE``. There is one row per level and per effect: in a model with the term ``(1 + Rate | Speaker)``, each speaker has one row for the intercept and another one for the slope of ``Rate``.
+
+.. code:: phon
+
+   var m = fit("F1 ~ Vowel + (1 | Speaker)", data)
+   var effects = get_random_effects(m, "Speaker")
+   for i = 1 to effects.nrow do
+       print(effects[i, "Level"], round(effects[i, "Estimate"], 1))
+   end
+
+The smooth terms of the form ``s(Speaker, bs=re)`` are included, but not the curves of ``s(Time, Speaker, bs=fs)``. It must be noted that the standard errors of a term such as ``(1 | Speaker)`` do not take the uncertainty of the standard deviations of the random effects into account, even in a Bayesian model.
+
+------------
+
+.. function:: linear_combination(model, weights [, options as Table])
+
+Calculates a linear combination of the coefficients of a model, such as the difference between two of them, with its interval and its test. ``weights`` is a table that associates the names of some coefficients with their weights, the others being equal to zero, or an array with one weight per coefficient.
+
+.. code:: phon
+
+   var m = fit("F1 ~ Vowel + (1 | Speaker)", data, Prior())
+   var r = linear_combination(m, { "Vowel[i]": 1, "Vowel[u]": -1 }, rope = [-20, 20])
+   print(round(r["estimate"]), round(r["lower"]), round(r["upper"]), r["rope"])
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Option
+     - Value
+   * - ``level``
+     - Confidence level of the interval (0.95 by default)
+   * - ``rope``
+     - Limits of a *region of practical equivalence*, for a Bayesian model: the values that are considered negligible
+
+The result is a ``Table`` with the following keys:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Key
+     - Content
+   * - ``estimate``, ``se``
+     - Estimate and standard error (posterior mean and standard deviation for a Bayesian model)
+   * - ``lower``, ``upper``
+     - Limits of the interval
+   * - ``stat``, ``df``, ``p``
+     - Statistic, degrees of freedom (``inf`` for a *z* test) and *p*-value, for a frequentist model
+   * - ``pd``
+     - Probability of direction, for a Bayesian model
+   * - ``rope``
+     - Posterior probability that the value lies between the limits of the region, if the option is used
+   * - ``warning``
+     - Warning of the model if it affects the standard errors, or an empty text
+
+The values are on the scale of the link, for example in log-odds for a binomial model. The *p*-values are not corrected for multiple comparisons. To compare the levels of a factor in a model that contains other predictors, :func:`emmeans` is easier to use.
 
 
 Model comparison
@@ -596,6 +659,24 @@ Returns a new set of priors with the default values.
 
 ------------
 
+.. function:: get_draws(model [, n as Integer])
+
+Draws ``n`` values (4,000 by default) of the parameters of a Bayesian model from their posterior distribution. The result is a ``Dataset``, which is not added to the project, with one row per draw and one column per parameter. The parameters of a row are drawn together, so that any quantity that depends on several of them can be calculated row by row, together with its credible interval. For instance, the following script estimates the ratio of the F1 of two vowels:
+
+.. code:: phon
+
+   var m = fit("F1 ~ Vowel + (1 | Speaker)", data, Prior())
+   set_seed(42)
+   var d = get_draws(m)
+   var ratio = (d[:, "Intercept"] + d[:, "Vowel[i]"]) / d[:, "Intercept"]
+   print(mean(ratio), quantile(ratio, @[0.025, 0.975]))
+
+The first columns contain the coefficients, with the names of ``coef_names``. They are followed by the standard deviations and the correlations of the random effects and by the dispersion parameters, with the names of ``hyper_names``, except in binomial and Poisson models without random effects, which have no such parameters, and in GAMs that do not belong to the Gaussian family. The standard deviations of the smooth terms are not included, nor are the random effects of a term such as ``(1 | Speaker)``. In order to compare two speakers, for example, write this term ``s(Speaker, bs=re)``: each speaker then has its own coefficient, such as ``s(Speaker).1``, in the order of the levels of :func:`get_random_effects`. These coefficients are drawn from a normal approximation.
+
+The fields of the model should be preferred for the interval of a single parameter, as they are more accurate than a sample. This is particularly true of the parameters that are not coefficients, which only take the values that were used in the :ref:`integration <stat-bayesian-estimation-method>`. Likewise, :func:`linear_combination` does not require any draw.
+
+------------
+
 .. function:: set_fixed(prior, mean, sd)
               set_fixed(prior, name, mean, sd)
 
@@ -685,7 +766,7 @@ General information
 Coefficients
 ~~~~~~~~~~~~
 
-The following arrays, and the list ``coef_names``, contain one value per coefficient, in the same order as :func:`get_coef`:
+The following arrays, and the list ``coef_names``, contain one value per coefficient, in the same order as :func:`get_coef`. The basis functions of a smooth term are not tested one by one: their values of ``stat``, ``coef_df`` and ``p`` are ``nan``.
 
 .. list-table::
    :header-rows: 1
@@ -703,6 +784,8 @@ The following arrays, and the list ``coef_names``, contain one value per coeffic
      - Degrees of freedom of the *t* tests, or ``inf`` for *z* tests (see :ref:`stat-tests-of-the-fixed-effects`)
    * - ``p``
      - *p*-values
+   * - ``vcov``
+     - Covariance matrix of the coefficients: ``m.vcov[1, 2]`` is the covariance of the first two
 
 Goodness of fit
 ~~~~~~~~~~~~~~~
@@ -783,7 +866,7 @@ The arrays contain one value per smooth term, unless otherwise indicated.
 Posterior distribution
 ~~~~~~~~~~~~~~~~~~~~~~
 
-The fields that start with ``posterior``, as well as ``ci_lower``, ``ci_upper`` and ``pd``, contain one value per coefficient. The fields that start with ``hyper`` concern the other parameters: standard deviations, correlations and dispersion.
+The fields that start with ``posterior``, as well as ``ci_lower``, ``ci_upper`` and ``pd``, contain one value per coefficient. For the basis functions of a smooth term, only the posterior mean and standard deviation are given, and the other values are ``nan``. The fields that start with ``hyper`` concern the other parameters: standard deviations, correlations and dispersion.
 
 .. list-table::
    :header-rows: 1

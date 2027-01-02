@@ -10,6 +10,7 @@
 #ifndef PHON_VM_ISOLATE_HPP
 #define PHON_VM_ISOLATE_HPP
 
+#include <phon/engine/base/random_stream.hpp>
 #include <phon/engine/core/flat_hash_map.hpp>
 #include <phon/engine/core/small_vector.hpp>
 #include <phon/engine/core/value.hpp>
@@ -378,6 +379,20 @@ public:
 	int exit_code = 0;
 	[[noreturn]] void exit_script(int code);
 
+	// --- random numbers ---
+	//
+	// One stream per Isolate, which all the random functions share (random, shuffle, sample, get_draws). It starts from a
+	// seed of the system, unless the script chose one (set_seed). A thread gets a stream of its own, whose key is drawn
+	// from the stream of the Isolate that starts it: after set_seed, the numbers of the threads can be reproduced too, and
+	// those of parallel_map depend on the item, not on the number of cores.
+	RandomStream &random();
+	void seed_random(uint64_t key) noexcept
+	{
+		m_random_key = key;
+		m_random_seeded = true;
+		m_random.reset();
+	}
+
 	// --- errors ---
 
 	[[noreturn]] void raise(String message, int line);
@@ -417,6 +432,9 @@ private:
 	int m_yield_countdown = 0;
 	static constexpr int CALL_STRIDE = 256;
 	int m_call_countdown = CALL_STRIDE;
+	std::unique_ptr<RandomStream> m_random; // created by the first use: it takes 2.5 KB, and time
+	uint64_t m_random_key = 0;
+	bool m_random_seeded = false;
 	CycleCollector m_collector;
 	UpvalueCell *m_open = nullptr; // head of the open-upvalue list
 	FlatHashMap<uint64_t, int> m_ic_base;

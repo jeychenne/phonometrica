@@ -106,8 +106,8 @@ The LPC analysis on which the formants are based is translated from librosa (als
 NumPy
 -----
 
-The Poisson sampler and the log-gamma function of the scaled residuals are adapted from NumPy (also in
-``phon/statistics/BSD-NumPy.txt``):
+The Poisson sampler and the log-gamma function of the random numbers (scripts, scaled residuals) are adapted from NumPy (also in
+``phon/engine/base/BSD-NumPy.txt``):
 
 .. code-block:: none
 

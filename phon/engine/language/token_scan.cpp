@@ -659,7 +659,8 @@ private:
 			return;
 		case Lexeme::If:
 			// The filter of a list comprehension has no `end`, unlike a conditional expression.
-			if (!in_comprehension() || is(i - 1, Lexeme::In))
+			if (!in_comprehension() || is(i - 1, Lexeme::In) || is(i - 1, Lexeme::Assign) || is(i - 1, Lexeme::To)
+			    || is(i - 1, Lexeme::Step))
 				push(BlockKind::If, t, t.line);
 			return;
 		case Lexeme::While:

@@ -200,6 +200,9 @@ import test_posthoc
 # (audit A7-F9).
 import test_posthoc_mixture
 
+# get_draws(): the draws have the distribution of the coefficient table.
+import test_draws
+
 # Sum contrasts (deviation coding) of factors, the option contrasts of
 # fit(), against the same models with treatment contrasts.
 import test_sum_contrasts_bayes

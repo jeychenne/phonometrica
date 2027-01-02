@@ -470,4 +470,21 @@ remove_directory(xdir, recursive = true)
 # Functions take a selection like any other dataset.
 assert(mean(filter(x[:, ["F2", "speaker"]], "F2 > 1200")[:, "F2"]) == mean(@[2200, 1500, 1900]), "T17: filter a selection")
 
+# T18: datasets returned by the functions of a model. They are not in the project.
+known = len(get_datasets())
+var model18 = fit("F1 ~ speaker", create_dataset(["F1", "speaker"], [[300, 310, 330, 500, 520, 510], ["a", "a", "a", "b", "b", "b"]]), Prior())
+known = len(get_datasets())
+set_seed(1)
+var draws18 = get_draws(model18, 1000)
+assert(draws18.nrow == 1000 and draws18.headers == ["Intercept", "speaker[b]", "sd(residual)"], "T18: columns of the draws")
+var total18 = draws18[:, "Intercept"] + draws18[:, "speaker[b]"]
+assert(abs(mean(total18) - 510) < 20, "T18: mean of speaker b, got " & mean(total18))
+assert(quantile(total18, 0.025) < 510 and quantile(total18, 0.975) > 500, "T18: interval")
+assert(len(get_datasets()) == known, "T18: the draws are not added to the project")
+var mixed18 = fit("F1 ~ 1 + (1 | speaker)", create_dataset(["F1", "speaker"], [[300, 310, 330, 500, 520, 510, 400, 410], ["a", "a", "a", "b", "b", "b", "c", "c"]]))
+var effects18 = get_random_effects(mixed18)
+assert(effects18.headers == ["Group", "Level", "Term", "Estimate", "SE"], "T18: columns of the random effects")
+assert(effects18[1, "Level"] == "a" and effects18[1, "Estimate"] < 0 and effects18[2, "Estimate"] > 0, "T18: effects of a and b")
+assert(nrow(mixed18.vcov) == 1 and abs(mixed18.vcov[1, 1] - mixed18.se[1] ^ 2) < 1e-6 * mixed18.vcov[1, 1], "T18: vcov")
+
 print("tables: all tests passed")

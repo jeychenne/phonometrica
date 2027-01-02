@@ -33,6 +33,7 @@
 #include <phon/statistics/prior.hpp>
 #include <phon/statistics/posterior_predictive.hpp>
 #include <phon/statistics/scaled_residuals.hpp>
+#include <phon/application/model_functions.hpp>
 
 #include "printers.hpp"
 
@@ -477,6 +478,36 @@ void register_fit(Runtime &rt)
 		                }
 	                });
 
+	// fit(formula, data [, family], prior, options), as in the application.
+	auto fit_with_prior = [](Isolate &iso, const String &formula, DataTable &data, const String &family,
+	                         const Handle<stats::PriorSpec> &prior, Table options) -> Handle<stats::Model> {
+		const Variant k = Variant::make(String("prior"));
+		if (options.contains(k))
+			iso.raise(String("[Value error] fit(): the prior is given twice"), 0);
+		options.set(k, Variant::make(prior));
+		stats::FactorCoding coding;
+		Handle<stats::PriorSpec> same;
+		parse_fit_options(iso, options, &coding, &same);
+		try
+		{
+			auto model = stats::fit(data, stats::Formula::parse(formula), family, *same, coding);
+			model.compute_pseudo_r2();
+			return Handle<stats::Model>::make(std::move(model));
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	};
+	rt.add_function("fit", [fit_with_prior](Isolate &iso, const String &formula, DataTable &data,
+	                                        const Handle<stats::PriorSpec> &prior, const Table &options) -> Handle<stats::Model> {
+		return fit_with_prior(iso, formula, data, String("gaussian"), prior, options);
+	});
+	rt.add_function("fit", [fit_with_prior](Isolate &iso, const String &formula, DataTable &data, const String &family,
+	                                        const Handle<stats::PriorSpec> &prior, const Table &options) -> Handle<stats::Model> {
+		return fit_with_prior(iso, formula, data, family, prior, options);
+	});
+
 	rt.add_function("get_coef",
 	                [](const stats::Model &m) -> NumArray { return to_numarray(m.beta); });
 
@@ -686,19 +717,7 @@ void register_model_fields(Runtime &rt)
 	rt.add_field<Model>("pareto_k_threshold", [](const Model &m) { return m.pareto_k_threshold; });
 	rt.add_field<Model>("loo_flagged", [](const Model &m) { return to_numarray(m.loo_flagged); });
 	rt.add_field<Model>("p_waic_i", [](const Model &m) { return to_numarray(m.p_waic_i); });
-	rt.add_field<Model>("posterior_mean",
-	                    [](const Model &m) { return to_numarray(m.posterior_mean); });
-	rt.add_field<Model>("posterior_mode",
-	                    [](const Model &m) { return to_numarray(m.posterior_mode); });
-	rt.add_field<Model>("posterior_median",
-	                    [](const Model &m) { return to_numarray(m.posterior_median); });
-	rt.add_field<Model>("posterior_sd", [](const Model &m) { return to_numarray(m.posterior_sd); });
-	rt.add_field<Model>("ci_lower", [](const Model &m) { return to_numarray(m.ci_lower); });
-	rt.add_field<Model>("ci_upper", [](const Model &m) { return to_numarray(m.ci_upper); });
-	rt.add_field<Model>("pd", [](const Model &m) { return to_numarray(m.pd); });
 	rt.add_field<Model>("se", [](const Model &m) { return to_numarray(m.se); });
-	rt.add_field<Model>("stat", [](const Model &m) { return to_numarray(m.stat); });
-	rt.add_field<Model>("p", [](const Model &m) { return to_numarray(m.p); });
 	// The df of the reference distribution of each coefficient's test (see
 	// Model::coef_df): Satterthwaite's for Gaussian mixed models, n - p for
 	// linear models, n - edf for Gaussian GAMs, inf for z tests; NaN where it
@@ -1869,6 +1888,23 @@ void register_bindings(Runtime &rt)
 	register_posterior_predictive(rt);
 	register_posterior_density(rt);
 	register_linear_posterior(rt);
+	register_model_functions(rt, [](const std::vector<ResultColumn> &columns, const String &) -> Variant {
+		auto ds = Handle<Dataset>::make();
+		const auto &first = columns.front();
+		ds->set_row_count((intptr_t) (first.numeric ? first.numbers.size() : first.texts.size()));
+		for (auto &c : columns)
+		{
+			if (c.numeric)
+			{
+				ds->add_numeric_column(c.name, c.numbers.data(), (intptr_t) c.numbers.size());
+				continue;
+			}
+			Array<String> cells;
+			for (auto &t : c.texts) cells.append(t);
+			ds->add_text_column(c.name, cells);
+		}
+		return Variant::make(ds);
+	});
 }
 
 } // namespace phonometrica::stats_host

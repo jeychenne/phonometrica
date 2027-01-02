@@ -1,0 +1,138 @@
+# =====================================================================
+# test_model_functions.phon — vcov, linear_combination(), get_random_effects()
+# =====================================================================
+# Against R (gen_reference_model_functions.R): vcov of lm, lmer and glm,
+# linear combinations with their df, tests and intervals (contest1D() of
+# lmerTest for a mixed model), and random effects with the standard errors
+# given by Henderson's equations. Then the arrays of a GAM, which have one
+# value per coefficient, and the error messages.
+# =====================================================================
+
+import stat_assert
+
+var MF_REF = load_reference(resolve_sibling("reference_model_functions.json"))
+var mf_sleep = load(resolve_data_path("sleepstudy.tsv"))
+var mf_ppc = load(resolve_data_path("ppc/ppc.tsv"))
+
+start_section("Coefficients, linear combinations and random effects in scripts")
+
+function mf_vcov(tag as String, m, expected as List)
+    var p = len(m.coef_names)
+    check_int(tag & ": rows of vcov", nrow(m.vcov), p)
+    check_int(tag & ": columns of vcov", ncol(m.vcov), p)
+    for i = 1 to p do
+        for j = 1 to p do
+            check(tag & ": vcov {i}, {j}", m.vcov[i, j], expected[i][j], 1e-4, 1e-9)
+        end
+    end
+end
+
+function mf_combination(tag as String, r as Table, expected as Table, tol as Number)
+    for key, value in expected do
+        check(tag & ": " & key, r[key], value, tol, 1e-12)
+    end
+    if r["warning"] != "" then
+        record_fail(tag & ": unexpected warning " & r["warning"])
+    end
+end
+
+# `tol`: in standard errors, since the two programs do not stop at exactly the same variances.
+function mf_effects(tag as String, e, expected as Table, tol as Number)
+    check_int(tag & ": number of effects", e.nrow, len(expected["level"]))
+    var levels = get_column(e, "Level")
+    var terms = get_column(e, "Term")
+    var groups = get_column(e, "Group")
+    var estimates = get_column(e, "Estimate")
+    var errors = get_column(e, "SE")
+    var found = {}
+    for i = 1 to e.nrow do
+        found["{groups[i]}/{levels[i]}/{terms[i]}"] = i
+    end
+    for k, level in expected["level"] do
+        var name = expected["group"][k] & "/" & level & "/" & expected["term"][k]
+        if not contains(found, name) then
+            record_fail(tag & ": no effect " & name)
+        else
+            var i = found[name]
+            check(tag & ": " & name, estimates[i], expected["estimate"][k], 0, tol * expected["se"][k])
+            check(tag & ": SE of " & name, errors[i], expected["se"][k], tol, 0)
+        end
+    end
+end
+
+function mf_error(f as Function)
+    try
+        f()
+    catch e
+        return e.message
+    end
+    return "no error"
+end
+
+function mf_true(label as String, condition)
+    if condition then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+# ── Linear model ──
+var mf_lm = fit("gaussian ~ x + a", mf_ppc)
+mf_vcov("lm", mf_lm, MF_REF["lm"]["vcov"])
+mf_combination("lm", linear_combination(mf_lm, { "a[a2]": 1, "a[a3]": -1 }), MF_REF["lm"]["combination"], 1e-8)
+mf_combination("lm, array", linear_combination(mf_lm, @[0, 0, 1, -1]), MF_REF["lm"]["combination"], 1e-8)
+# One coefficient alone: the row of the coefficient table. Another level of confidence.
+var mf_one = linear_combination(mf_lm, { "x": 1 }, level = 0.5)
+check("one coefficient: estimate", mf_one["estimate"], get_coef(mf_lm)[2], 1e-12, 0)
+check("one coefficient: SE", mf_one["se"], mf_lm.se[2], 1e-9, 0)
+check("one coefficient: p", mf_one["p"], mf_lm.p[2], 1e-8, 0)
+var mf_wide = linear_combination(mf_lm, { "x": 1 })
+mf_true("a 50% interval is narrower", mf_one["upper"] - mf_one["lower"] < 0.5 * (mf_wide["upper"] - mf_wide["lower"]))
+
+# ── Mixed models ──
+var mf_lmm = fit("Reaction ~ Days + (1 + Days | Subject)", mf_sleep)
+mf_vcov("lmm", mf_lmm, MF_REF["lmm"]["vcov"])
+mf_combination("lmm", linear_combination(mf_lmm, { "Intercept": 1, "Days": 5 }), MF_REF["lmm"]["combination"], 1e-3)
+mf_effects("lmm", get_random_effects(mf_lmm), MF_REF["lmm"]["effects"], 0.002)
+var mf_glmm = fit("binomial ~ x + (1 | g)", mf_ppc, "binomial")
+mf_effects("glmm", get_random_effects(mf_glmm, "g"), MF_REF["glmm"]["effects"], 0.005)
+var mf_crossed = fit("poisson ~ x + (1 | g) + (1 | w)", mf_ppc, "poisson")
+mf_effects("crossed", get_random_effects(mf_crossed), MF_REF["crossed"]["effects"], 0.005)
+check_int("crossed: one factor", get_random_effects(mf_crossed, "w").nrow, 12)
+
+# ── Generalized linear model ──
+var mf_glm = fit("binomial ~ x", mf_ppc, "binomial")
+mf_vcov("glm", mf_glm, MF_REF["glm"]["vcov"])
+var mf_glm_r = linear_combination(mf_glm, { "Intercept": 1, "x": 10 })
+mf_combination("glm", mf_glm_r, MF_REF["glm"]["combination"], 1e-5)
+mf_true("glm: z test", mf_glm_r["df"] == inf)
+
+# ── GAMs: one value per coefficient in every array ──
+var mf_gam = fit("gaussian_s ~ a + s(x) + s(g, bs=re)", mf_ppc)
+var mf_p = len(mf_gam.coef_names)
+for name, values in { "se": mf_gam.se, "stat": mf_gam.stat, "p": mf_gam.p, "coef_df": mf_gam.coef_df } do
+    check_int("gam: length of " & name, len(values), mf_p)
+end
+mf_true("gam: the parametric terms are tested", mf_gam.p[1] < 1e-6 and not is_nan(mf_gam.p[3]))
+mf_true("gam: the basis functions are not", is_nan(mf_gam.p[4]) and is_nan(mf_gam.stat[mf_p]))
+# s(g, bs=re) is the same model as (1 | g), with its own coefficients.
+var mf_re = get_random_effects(mf_gam)
+check_int("gam: levels of s(g, bs=re)", mf_re.nrow, 24)
+mf_true("gam: names", get_column(mf_re, "Level")[1] == "s01" and get_column(mf_re, "Term")[1] == "Intercept")
+check("gam: estimate", get_column(mf_re, "Estimate")[24], get_coef(mf_gam)[mf_p], 1e-12, 0)
+var mf_diff = linear_combination(mf_gam, { "s(g).1": 1, "s(g).2": -1 })
+var mf_diff_var = mf_gam.se[mf_p - 23] ^ 2 + mf_gam.se[mf_p - 22] ^ 2 - 2 * mf_gam.vcov[mf_p - 23, mf_p - 22]
+check("gam: SE of a difference between two levels", mf_diff["se"], sqrt(mf_diff_var), 1e-9, 0)
+
+# ── Errors ──
+mf_true("unknown coefficient", contains(mf_error(function() linear_combination(mf_lm, { "b": 1 }) end), "has no coefficient \"b\""))
+mf_true("number of weights", contains(mf_error(function() linear_combination(mf_lm, @[1, 2]) end), "one weight per coefficient"))
+mf_true("no weight", contains(mf_error(function() linear_combination(mf_lm, {}) end), "at least one weight"))
+mf_true("rope of a frequentist model", contains(mf_error(function() linear_combination(mf_lm, { "x": 1 }, rope = [-1, 1]) end), "Bayesian"))
+mf_true("unknown option", contains(mf_error(function() linear_combination(mf_lm, { "x": 1 }, conf = 0.9) end), "unknown key"))
+mf_true("no random effects", contains(mf_error(function() get_random_effects(mf_lm) end), "no random effects"))
+mf_true("unknown factor", contains(mf_error(function() get_random_effects(mf_lmm, "Word") end), "no random effects for 'Word'"))
+mf_true("draws of a frequentist model", contains(mf_error(function() get_draws(mf_lm) end), "Bayesian model"))
+
+end_section()

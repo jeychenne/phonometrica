@@ -13,7 +13,6 @@
 
 #include <cmath>
 #include <limits>
-#include <random>
 
 namespace phonometrica {
 
@@ -62,12 +61,6 @@ void register_math_lib()
 	register_function("min", [](int64_t a, int64_t b) { return a < b ? a : b; });
 	register_function("max", [](double a, double b) { return a > b ? a : b; });
 	register_function("max", [](int64_t a, int64_t b) { return a > b ? a : b; });
-
-	// A uniform draw in [0, 1). Thread-local engine so worker threads never race (TSan).
-	register_function("random", [] {
-		static thread_local std::mt19937_64 rng(std::random_device{}());
-		return std::uniform_real_distribution<double>(0.0, 1.0)(rng);
-	});
 
 	// Mathematical constants as bare-name global bindings (`PI`, `E`, `nan`, `inf`):
 	// the compiler inlines them as constant loads, and refuses any declaration of the

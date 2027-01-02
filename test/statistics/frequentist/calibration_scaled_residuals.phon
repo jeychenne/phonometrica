@@ -1,8 +1,7 @@
 # =====================================================================
 # calibration_scaled_residuals.phon — calibration of the tests of the
 # scaled residuals under correct models (audit A8-F1, F13). Run by ctest
-# (stats_scaled_residuals_calibration); phon scripts have no clock, so
-# the time limit is ctest's.
+# (stats_scaled_residuals_calibration), which sets the time limit.
 #
 # Two designs where the earlier tests rejected correct models far too
 # often, because the residuals of one speaker share its random effect,
@@ -15,8 +14,7 @@
 #     SD 0.8, y ~ x + (1 | g).
 #     The earlier p-values rejected 33 % of them (49 of the 150 here).
 # 300 Gaussian and 150 Poisson data sets (the Poisson mixed fits take most
-# of the time), drawn with a fixed seed by a Park-Miller generator (the
-# script's random() cannot be seeded). The uniformity and outlier tests
+# of the time), drawn with a fixed seed by a Park-Miller generator. The uniformity and outlier tests
 # must reject fewer than 10 % of them at the 5 % level: for a test whose
 # size is at most 5 %, P(at least 10 % rejections) is below 0.001 with
 # 300 data sets and below 0.01 with 150, so a valid test fails this check

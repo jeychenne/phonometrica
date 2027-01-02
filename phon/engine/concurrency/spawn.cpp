@@ -36,6 +36,7 @@ struct ThreadState
 	Value callee = Value::make_null();
 	Vector<Variant> slots; // the worker's copy of the module values, until it takes it
 	std::shared_ptr<const ThreadModuleInfo> module;
+	uint64_t random_key = 0; // the seed of its random numbers
 	Isolate *parent = nullptr; // joins the thread before it is destroyed
 	Value result = Value::make_null(); // a copy that belongs to the spawner (+1)
 	std::string result_type; // the type of a result that cannot be sent
@@ -89,6 +90,7 @@ void run_worker(Value callee, Value *args, int nargs, ThreadState *st)
 {
 	Isolate iso;
 	iso.forward_output_to(*st->parent);
+	iso.seed_random(st->random_key);
 	set_current_isolate(&iso);
 	set_current_collector(&iso.collector());
 	// Mark dispatch as multi-threaded for this worker's lifetime, so the shared per-
@@ -274,6 +276,7 @@ Cell *vm_spawn(Isolate &iso, Value callee, Value *args, int nargs, int line)
 
 	auto *st = new ThreadState();
 	st->parent = &iso;
+	st->random_key = iso.random().bits();
 	st->callee = callee;
 	st->slots = snapshot.copy();
 	st->module = snapshot.info();

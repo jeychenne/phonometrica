@@ -84,13 +84,15 @@ the level, for example ``Vowel[i]`` (``Voweli`` in R), or ``Vowel[i-mean]`` with
 :ref:`tests of the terms <stat-tests-of-the-terms>` and the note about collinearity are displayed under the same conditions as in the report. Depending on the model, the text also contains the residual
 standard error, the null and residual deviance or the correlations between random effects.
 
+.. _stat-random-effects-of-each-group:
+
 Random effects of each group
 ----------------------------
 
 In a mixed model, check **Show random effects** to display the estimated deviation of each speaker (or any other group) from the
 population, i.e. the *conditional modes*, also known as BLUPs. For instance, if the random intercept of a speaker is 25 Hz, the F1
 of this speaker is about 25 Hz higher than that of an average speaker, all other things being equal. These values are useful
-to identify atypical speakers.
+to identify atypical speakers. In a script, they are returned by :func:`get_random_effects`.
 
 Note that these estimates are drawn toward zero, especially if there are few observations for the speaker. They are
 therefore less extreme than the raw means.

@@ -61,6 +61,7 @@ add_library(phon_engine STATIC
     base/unicode.cpp
     base/unicode_tables.cpp
     base/file_system.cpp
+    base/random_stream.cpp
     object/class.cpp
     object/instance.cpp
     object/value_ops.cpp
@@ -80,6 +81,7 @@ add_library(phon_engine STATIC
     lib/json.cpp
     lib/list.cpp
     lib/math.cpp
+    lib/random.cpp
     lib/regex.cpp
     lib/string.cpp
     lib/system.cpp
@@ -108,6 +110,10 @@ add_library(phon_engine STATIC
     runtime/bootstrap.cpp
     runtime/runtime.cpp
 )
+# Without fused multiply-adds, so that a seed gives the same draws on every processor (base/random_stream.hpp).
+if(NOT MSVC)
+    set_source_files_properties(base/random_stream.cpp lib/random.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 # <phon/engine/...> resolves from the repository root (see the header note above).
 target_include_directories(phon_engine PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(phon_engine PUBLIC phon_flags)

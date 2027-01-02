@@ -30,6 +30,9 @@ var few = load(resolve_data_path("ppc/few_binary.tsv"))
 # GAM_Q_TOL.
 function check_curves(tag as String, m, sd_tol as Number = 0.01, q_tol as Number = 0.01, pd_tol as Number = 0.002, mean_tol as Number = 0.003)
     for j = 1 to len(m.posterior_mean) do
+        if is_nan(m.ci_lower[j]) then
+            continue # a basis function of a smooth term, which the table does not summarise
+        end
         var c = posterior_density(m, j)
         var x = c["x"]
         var y = c["y"]

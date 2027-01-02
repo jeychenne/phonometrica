@@ -3173,8 +3173,8 @@ void Lowerer::compile_for_each(ForEach *s)
 
 void Lowerer::compile_list_comprehension(ListComprehension *c, int dest)
 {
-	// `[ Y for K?, V in C if F else E ]`. This reuses compile_for_each's register
-	// layout and iteration protocol exactly; the only difference is that the body is an
+	// `[ Y for K?, V in C if F else E ]`, or `[ Y for V = A to B step S if F else E ]`. This reuses the
+	// register layout and the iteration protocol of compile_for_each (or compile_for_numeric) exactly; the only difference is that the body is an
 	// expression appended to a hidden accumulator List rather than a statement, and the
 	// accumulator is the value the whole expression produces.
 	//
@@ -3189,11 +3189,26 @@ void Lowerer::compile_list_comprehension(ListComprehension *c, int dest)
 	emit_ABC(Opcode::NEWLIST, acc, 0, 0, ln(c));
 
 	enter_block();
+	const bool counted = bool(c->start);
 	int base = reg_alloc(c);
-	expr_to(c->collection.get(), base); // base+0 source
-	reg_alloc(c);                       // base+1 cursor
-	reg_alloc(c);                       // base+2 aux (table keys)
-	int valreg = reg_alloc(c);          // base+3 value
+	if (counted)
+	{
+		expr_to(c->start.get(), base); // base+0 index
+		int limit = reg_alloc(c);
+		expr_to(c->stop.get(), limit); // base+1 limit
+		int step = reg_alloc(c);       // base+2 step
+		if (c->step)
+			expr_to(c->step.get(), step);
+		else
+			emit_AsBx(Opcode::LOADI, step, 1, ln(c));
+	}
+	else
+	{
+		expr_to(c->collection.get(), base); // base+0 source
+		reg_alloc(c);                       // base+1 cursor
+		reg_alloc(c);                       // base+2 aux (table keys)
+	}
+	int valreg = reg_alloc(c); // base+3 value
 	check_not_predefined(c->value, c);
 	push_local({c->value, valreg, false, false});
 	bool pair = (c->key != NO_SYMBOL);
@@ -3203,9 +3218,10 @@ void Lowerer::compile_list_comprehension(ListComprehension *c, int dest)
 		check_not_predefined(c->key, c);
 		push_local({c->key, keyreg, false, false});
 	}
-	int done = reg_alloc(c); // ITER_NEXT's exhausted flag
+	int done = counted ? -1 : reg_alloc(c); // ITER_NEXT's exhausted flag
 
-	emit_ABC(Opcode::ITER_INIT, base, 0, 0, ln(c));
+	if (!counted)
+		emit_ABC(Opcode::ITER_INIT, base, 0, 0, ln(c));
 
 	// `break`/`continue` cannot appear here — they are statements, and every part of a
 	// comprehension is an expression — but pushing a loop context keeps this structurally
@@ -3213,9 +3229,18 @@ void Lowerer::compile_list_comprehension(ListComprehension *c, int dest)
 	// enclosing loop.
 	m_loops.emplace_back();
 	m_loops.back().finally_base = static_cast<int>(m_finally_stack.size());
-	intptr_t top = P().code.size();
-	emit_ABC(Opcode::ITER_NEXT, base, done, pair ? 2 : 1, ln(c));
-	intptr_t exit = emit_jump(Opcode::JMPT, done, ln(c)); // exhausted -> leave
+	intptr_t top, exit; // the start of an iteration, and the jump that leaves the loop
+	if (counted)
+	{
+		exit = emit_jump(Opcode::FORPREP, base, ln(c)); // nothing to go through -> leave
+		top = P().code.size();
+	}
+	else
+	{
+		top = P().code.size();
+		emit_ABC(Opcode::ITER_NEXT, base, done, pair ? 2 : 1, ln(c));
+		exit = emit_jump(Opcode::JMPT, done, ln(c)); // exhausted -> leave
+	}
 
 	// Stage a value in a scratch register and append it to the accumulator.
 	auto append = [&](Ast *e) {
@@ -3256,7 +3281,10 @@ void Lowerer::compile_list_comprehension(ListComprehension *c, int dest)
 		patch_jump(past);
 	}
 
-	emit_jump_back(Opcode::JMP, 0, top, ln(c));
+	if (counted)
+		emit_jump_back(Opcode::FORLOOP, base, top, ln(c));
+	else
+		emit_jump_back(Opcode::JMP, 0, top, ln(c));
 	patch_jump(exit);
 
 	LoopCtx &lc = m_loops.back();

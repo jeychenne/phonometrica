@@ -955,6 +955,48 @@ LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, in
 }
 
 
+LinearCombination linear_combination(const Model &model, const std::vector<double> &l, double conf_level, const double *rope)
+{
+	LinearCombination r;
+	const intptr_t p = model.beta.size();
+	if (!model.has_vcov() || model.vcov.nrow() < p) throw error("The model has no covariance matrix: refit it");
+	if ((intptr_t) l.size() != p) throw error("There must be one weight per coefficient (% instead of %)", p, l.size());
+	if (model.is_bayesian())
+	{
+		const auto lp = posthoc_linear_posterior(model, l.data(), p, conf_level);
+		r.estimate = lp.mean;
+		r.se = lp.sd;
+		r.lower = lp.lower;
+		r.upper = lp.upper;
+		r.pd = lp.pd;
+		if (rope)
+		{
+			const auto dist = posterior_distribution(model, l.data(), p);
+			r.rope = std::clamp(dist.cdf(rope[1]) - dist.cdf(rope[0]), 0.0, 1.0);
+		}
+		if (lp.approximate) r.posterior_note = posterior_approximation_note(model);
+		return r;
+	}
+	double mean = 0.0, var = 0.0;
+	for (intptr_t a = 0; a < p; a++)
+	{
+		if (l[(size_t) a] == 0.0) continue;
+		mean += l[(size_t) a] * model.beta[a];
+		for (intptr_t b = 0; b < p; b++)
+			if (l[(size_t) b] != 0.0) var += l[(size_t) a] * model.vcov(a, b) * l[(size_t) b];
+	}
+	r.estimate = mean;
+	r.se = var >= 0 ? std::sqrt(var) : std::numeric_limits<double>::quiet_NaN();
+	r.df = model.contrast_df(l.data(), model.smooth_terms.empty() ? model.nfixed : p);
+	r.stat = r.estimate / r.se;
+	r.p_value = two_sided_p(r.stat, r.df);
+	const double margin = critical_value(r.df, 1.0 - conf_level) * r.se;
+	r.lower = r.estimate - margin;
+	r.upper = r.estimate + margin;
+	return r;
+}
+
+
 PosteriorDensity coefficient_posterior_density(const Model &model, intptr_t j)
 {
 	PosteriorDensity out;

@@ -151,9 +151,9 @@ Generalized linear models use R's conventions (the starting values of ``binomial
 the perfect-fit rule of ``summary.lm``) on Phonometrica's own algorithms (McCullagh & Nelder 1989). The plot of the autocorrelation of the
 residuals uses the definition and defaults of R's ``acf()`` for a single series.
 
-The Poisson sampler of the scaled residuals (the PTRS algorithm of Hörmann 1993, for means of 10 or more) and the log-gamma function of the
+The Poisson sampler of the random numbers, in scripts and in the scaled residuals (the PTRS algorithm of Hörmann 1993, for means of 10 or more) and the log-gamma function of the
 samplers are adapted from ``random_poisson_ptrs`` and ``random_loggam`` in **NumPy** (3-Clause BSD License). Its notices are in
-``phon/statistics/BSD-NumPy.txt`` and in :doc:`notices`.
+``phon/engine/base/BSD-NumPy.txt`` and in :doc:`notices`.
 
 .. _adapted-plots:
 

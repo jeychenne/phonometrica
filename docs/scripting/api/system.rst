@@ -176,6 +176,31 @@ Returns ``"windows"``, ``"macos"`` or ``"linux"``.
 Returns the separator of the paths of the system: ``\\`` on Windows, and ``/`` elsewhere.
 
 
+Date and duration
+-----------------
+
+.. function:: get_date([format as String])
+
+Returns the current date as a text, such as ``2027-01-31``. Another ``format`` can be given, in which the following codes are replaced with numbers: ``%Y`` (year), ``%m`` (month), ``%d`` (day), ``%H`` (hour), ``%M`` (minutes) and ``%S`` (seconds). ``%%`` stands for the character ``%``.
+
+.. code:: phon
+
+   print("Results of {get_date("%d/%m/%Y")} at {get_date("%H:%M")}")
+   var path = "results_{get_date()}.csv"
+
+------------
+
+.. function:: get_clock()
+
+Returns a number of seconds, with decimals, from a fixed moment. The difference between two values is the duration of an operation:
+
+.. code:: phon
+
+   var start = get_clock()
+   var m = fit("F1 ~ Vowel + (1 | Speaker)", data)
+   print("Duration: {round(get_clock() - start, 2)} s")
+
+
 Command line
 ------------
 

@@ -1671,8 +1671,7 @@ AutoAst Parser::parse_list_literal()
 
 AutoAst Parser::parse_list_comprehension_tail(int line, int col, AutoAst yield_expr)
 {
-	constexpr const char *hint = "in a list comprehension";
-	expect(Lexeme::For, hint);
+	expect(Lexeme::For, "'for'");
 
 	// Loop variables: `v`, or `k, v` for the pair form. A comprehension takes no `ref`:
 	// the variable only feeds the yield expression, so there is nothing to write back.
@@ -1688,11 +1687,27 @@ AutoAst Parser::parse_list_comprehension_tail(int line, int col, AutoAst yield_e
 		value = expect_identifier("a second comprehension loop variable");
 	}
 
-	expect(Lexeme::In, hint);
-	// The collection takes a full expression: the conditional is the prefix
+	AutoAst coll, start, stop, step;
+	if (key == NO_SYMBOL && accept(Lexeme::Assign))
+	{
+		// Counted form, as in `for i = 1 to n step s do`.
+		start = parse_expression();
+		expect(Lexeme::To, "'to'");
+		stop = parse_expression();
+		if (accept(Lexeme::Step))
+			step = parse_expression();
+	}
+	else if (m_tok.is(Lexeme::In) || key != NO_SYMBOL)
+	{
+		expect(Lexeme::In, "'in'");
+		coll = parse_expression();
+	}
+	else
+	{
+		error("expected '=', 'in', or ',' after the variable of a list comprehension");
+	}
+	// An expression takes a full expression: the conditional is the prefix
 	// `if c then a else b end`, so it cannot swallow the comprehension's own `if`.
-	AutoAst coll = parse_expression();
-
 	AutoAst filter, else_expr;
 	if (accept(Lexeme::If))
 	{
@@ -1705,8 +1720,13 @@ AutoAst Parser::parse_list_comprehension_tail(int line, int col, AutoAst yield_e
 	}
 
 	expect(Lexeme::RSquare, "']' to close the list comprehension");
-	return make<ListComprehension>(line, col, std::move(yield_expr), key, value,
-	                               std::move(coll), std::move(filter), std::move(else_expr));
+	auto node = make<ListComprehension>(line, col, std::move(yield_expr), key, value,
+	                                    std::move(coll), std::move(filter), std::move(else_expr));
+	auto *c = node->as<ListComprehension>();
+	c->start = std::move(start);
+	c->stop = std::move(stop);
+	c->step = std::move(step);
+	return node;
 }
 
 AutoAst Parser::parse_array_literal()

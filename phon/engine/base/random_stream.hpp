@@ -2,19 +2,22 @@
 // draws whatever the C++ standard library (see below).
 // Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
+// Used by the random functions of scripts (Isolate::random), and by the scaled residuals and the posterior predictive check
+// of the statistics layer.
+//
 // Credits: the Poisson sampler PTRS (RandomStream::poisson for mu >= 10) and log_gamma_fn are adapted from NumPy's
 // random_poisson_ptrs and random_loggam (numpy.random; Copyright (c) 2005-2025, NumPy Developers; numpy.random:
 // Copyright (c) 2019 Kevin Sheppard; 3-Clause BSD License): see file BSD-NumPy.txt, which reproduces NumPy's
 // copyright notices, licence conditions and disclaimer. The algorithm is Hoermann's (1993). The other samplers are
 // written from the publications cited.
 
-#ifndef PHONOMETRICA_SAMPLING_HPP
-#define PHONOMETRICA_SAMPLING_HPP
+#ifndef PHON_BASE_RANDOM_STREAM_HPP
+#define PHON_BASE_RANDOM_STREAM_HPP
 
 #include <cstdint>
 #include <random>
 
-namespace phonometrica::stats {
+namespace phonometrica {
 
 // Why own samplers. The C++ standard specifies the generators (std::mt19937_64 must give 9981545732273789042 at its
 // 10000th call from the default seed), but not the distributions: std::normal_distribution, std::poisson_distribution,
@@ -74,6 +77,15 @@ public:
 	// Uniform on (0, 1): (k + 1/2) 2^-53, never 0 or 1 (exact).
 	double uniform_open() { return (double(m_engine() >> 11) + 0.5) * 0x1.0p-53; }
 
+	// Uniform integer in [0, n), n > 0. The draws that would favour the smallest values are rejected.
+	uint64_t below(uint64_t n)
+	{
+		const uint64_t rejected = (0 - n) % n;   // 2^64 mod n
+		uint64_t r;
+		do r = m_engine(); while (r < rejected);
+		return r % n;
+	}
+
 	// Standard normal: Marsaglia's polar method (Marsaglia & Bray 1964); the second value of each pair is kept for
 	// the next call.
 	double normal();
@@ -114,6 +126,6 @@ private:
 // BSD-NumPy.txt).
 double log_gamma_fn(double x);
 
-} // namespace phonometrica::stats
+} // namespace phonometrica
 
-#endif // PHONOMETRICA_SAMPLING_HPP
+#endif // PHON_BASE_RANDOM_STREAM_HPP

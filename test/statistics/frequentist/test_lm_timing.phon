@@ -9,7 +9,7 @@
 # comes from the QR factor of the scaled design (a few seconds). This
 # file checks the estimates against R's lm(); the time is guarded by
 # ctest (stats_lm_timing runs timing_guard_lm.phon, which imports this
-# file, with a time limit), since phon scripts have no clock.
+# file, with a time limit).
 # =====================================================================
 
 import stat_assert

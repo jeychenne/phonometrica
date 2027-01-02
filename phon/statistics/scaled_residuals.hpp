@@ -126,7 +126,7 @@
 // outlier tests is 2.5, or 1.5 for 0/1 responses (see residual_test_reliable). A model with many levels and few
 // observations per level can exceed it; its tests are then reliable with unconditional simulation.
 //
-// Random numbers (sampling.hpp: samplers written out on std::mt19937_64, so that the draws do not depend on the C++
+// Random numbers (random_stream.hpp: samplers written out on std::mt19937_64, so that the draws do not depend on the C++
 // standard library; what is and is not guaranteed across platforms is stated there). Each stream is seeded from the
 // seed and its role (stream_key):
 //   - the responses of observation i in simulations 1, ..., m: one stream per observation;

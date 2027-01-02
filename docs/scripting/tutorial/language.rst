@@ -124,6 +124,13 @@ A list can be created from another one with the following notation, which select
     var long_enough = [d * 1000 for d in durations if d > 0.03]
     print(long_enough)            # [82, 104]
 
+Instead of the items of a list, the variable can go through numbers, as in a ``for`` loop:
+
+.. code:: phon
+
+    print([i * i for i = 1 to 5])           # [1, 4, 9, 16, 25]
+    print([t for t = 0 to 1 step 0.25])     # [0, 0.25, 0.5, 0.75, 1]
+
 See the :doc:`reference </scripting/api/list>` for the other functions, for example to sort a list.
 
 .. _tables:

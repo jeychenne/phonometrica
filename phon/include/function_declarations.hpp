@@ -127,7 +127,15 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"is_nan(x as Number)\nReturns true if `x` is nan (a missing or undefined value)."
 	}},
 	{ "random",  {
-		"random()\nReturns a pseudo-random value in the interval [0, 1[ according to a uniform distribution."
+		"random()\nReturns a random number between 0 (included) and 1 (excluded).",
+		"random(n as Integer)\nReturns an array of `n` random numbers between 0 and 1.",
+		"random(distribution as String)\nReturns a random number from a distribution with its default parameters: \"uniform\" (between 0 and 1) or \"gaussian\" (mean 0, standard deviation 1).",
+		"random(distribution as String, options as Table)\nReturns a random number from a distribution: \"uniform\" (min, max), \"gaussian\" (mean, sd), \"student\" (mean, sigma, nu), \"binomial\" (p), \"poisson\" (mean), \"negbin\" (mean, theta), \"beta\" (mean, phi) or \"gamma\" (shape, rate).\nIf a parameter is an array, returns an array with one number per value.",
+		"random(n as Integer, distribution as String)\nReturns an array of `n` random numbers from a distribution with its default parameters: \"uniform\" or \"gaussian\".",
+		"random(n as Integer, distribution as String, options as Table)\nReturns an array of `n` random numbers from a distribution.\nA parameter can be an array of `n` values."
+	}},
+	{ "set_seed",  {
+		"set_seed(seed as Integer)\nChooses the starting point of the random numbers, so that the results of a script can be reproduced.\nApplies to random, shuffle, sample and get_draws until the end of the session."
 	}},
 	{ "round",  {
 		"round(x as Number)\nRounds `x` to the nearest integer.",
@@ -530,6 +538,13 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 	{ "get_temp_name",  {
 		"get_temp_name()\nReturns a unique temporary file name."
+	}},
+	{ "get_date",  {
+		"get_date()\nReturns the current date, such as \"2027-01-31\".",
+		"get_date(format as String)\nReturns the current date and time in a format made of the codes %Y, %m, %d, %H, %M and %S."
+	}},
+	{ "get_clock",  {
+		"get_clock()\nReturns a number of seconds. The difference between two values is a duration."
 	}},
 	{ "get_os_name",  {
 		"get_os_name()\nReturns the name of the operating system."
@@ -1202,7 +1217,9 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"fit(formula as String, data as DataTable, options as Table)\nFits a Gaussian model with options.\nOptions: reference_levels, contrasts, fit_method (\"REML\", \"ML\", or \"GCV\" for a GAM), max_iter, prior and, for a Gaussian GAM, rho, series, time and ar_start.\nGaussian mixed models and GAMs are fitted by REML by default, and the other models by ML.",
 		"fit(formula as String, data as DataTable, family as String, options as Table)\nFits a model with the specified family (\"gaussian\", \"student\", \"binomial\", \"poisson\", \"negbin\" or \"beta\") and options.\nOptions: reference_levels, contrasts, fit_method (\"REML\", \"ML\", or \"GCV\" for a GAM), max_iter, quadrature (number of nodes, for a binomial, Poisson or negative binomial model with one random effect per group), prior and, for a Gaussian GAM, rho, series, time and ar_start.\nGaussian mixed models and GAMs are fitted by REML by default, and the other models by ML.",
 		"fit(formula as String, data as DataTable, priors as PriorSpec)\nFits a Bayesian Gaussian model using INLA-style approximate inference.",
-		"fit(formula as String, data as DataTable, family as String, priors as PriorSpec)\nFits a Bayesian model with the specified family (\"gaussian\", \"student\", \"binomial\", \"poisson\", \"negbin\" or \"beta\") using INLA-style approximate inference."
+		"fit(formula as String, data as DataTable, family as String, priors as PriorSpec)\nFits a Bayesian model with the specified family (\"gaussian\", \"student\", \"binomial\", \"poisson\", \"negbin\" or \"beta\") using INLA-style approximate inference.",
+		"fit(formula as String, data as DataTable, priors as PriorSpec, options as Table)\nFits a Bayesian Gaussian model with options: reference_levels, contrasts and max_iter.",
+		"fit(formula as String, data as DataTable, family as String, priors as PriorSpec, options as Table)\nFits a Bayesian model with the specified family and options: reference_levels, contrasts and max_iter."
 	}},
 	{ "summarize",  {
 		"summarize(model as Model)\nPrints a detailed summary of the fitted model.",
@@ -1224,6 +1241,20 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 	{ "get_coef",  {
 		"get_coef(model as Model)\nReturns the estimates of the fixed effects as an Array, in the order of the field coef_names."
+	}},
+	{ "get_random_effects",  {
+		"get_random_effects(model as Model)\nReturns a Dataset with the estimated random effects of each level of the grouping factors.\nColumns: Group, Level, Term, Estimate, SE.",
+		"get_random_effects(model as Model, group as String)\nAs above, for one grouping factor."
+	}},
+	{ "linear_combination",  {
+		"linear_combination(model as Model, weights as Table)\nReturns a Table with the estimate, the interval and the test of a linear combination of coefficients.\n`weights` associates names of coefficients with numbers, as in { \"Vowel[i]\": 1, \"Vowel[u]\": -1 }.",
+		"linear_combination(model as Model, weights as Table, options as Table)\nAs above. Options: level and, for a Bayesian model, rope.",
+		"linear_combination(model as Model, weights as Array)\nAs above, with one weight per coefficient.",
+		"linear_combination(model as Model, weights as Array, options as Table)\nAs above, with one weight per coefficient and the options level and rope."
+	}},
+	{ "get_draws",  {
+		"get_draws(model as Model)\nReturns a Dataset with 4,000 draws from the posterior distribution of a Bayesian model, one column per parameter.",
+		"get_draws(model as Model, n as Integer)\nReturns a Dataset with `n` draws from the posterior distribution of a Bayesian model."
 	}},
 	{ "compare",  {
 		"compare(model1 as Model, model2 as Model)\nCompares two models and returns a Table: \"models\" and \"tests\" (frequentist) or \"pairs\" (Bayesian), \"notes\", \"warnings\".",

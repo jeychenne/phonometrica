@@ -7,7 +7,7 @@
 // ppc_rootogram).  All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite
 // of datasets and reference R packages to ensure mathematical accuracy and implementation integrity.
 
-// Compiled with -ffp-contract=off (CMakeLists.txt), like sampling.cpp and scaled_residuals.cpp.
+// Compiled with -ffp-contract=off (CMakeLists.txt), like random_stream.cpp and scaled_residuals.cpp.
 
 #include <algorithm>
 #include <cmath>
@@ -16,10 +16,9 @@
 #include <map>
 #include <stdexcept>
 #include <vector>
-#include <Eigen/Cholesky>
 #include <Eigen/Dense>
-#include <Eigen/Eigenvalues>
 #include <phon/statistics/posterior_predictive.hpp>
+#include <phon/statistics/posterior_components.hpp>
 #include <phon/statistics/simulate_response.hpp>
 
 namespace phonometrica::stats {
@@ -33,247 +32,12 @@ constexpr int    MAX_KDE_GRID   = 1024;    // between these bounds
 constexpr int    ROOTOGRAM_CAP  = 50;      // largest count shown one by one, and largest number of bars
 constexpr double TAIL           = 0.005;   // part of the replicated values left out on each side of a density plot
 
-// Kinds of the random streams (sampling.hpp, stream_key): ASCII words.
+// The name of the computation, for the error messages.
+constexpr const char *CHECKS = "Posterior predictive checks";
+
+// Kinds of the random streams (random_stream.hpp, stream_key): ASCII words.
 constexpr uint64_t STREAM_PPC_PARAMETERS = 0x7070637061726d73ull;   // "ppcparms"
 constexpr uint64_t STREAM_PPC_RESPONSE = 0x7070637265737073ull;     // "ppcresps"
-
-const char *refit_message =
-	"Posterior predictive checks need the model to be refitted: it was saved by an earlier version, which did not "
-	"keep the whole posterior distribution of its parameters.";
-
-const char *degenerate_message =
-	"Posterior predictive checks are not available for this model: the covariance matrix of its posterior "
-	"distribution is not valid. See the warnings of the fit.";
-
-
-// =====================================================================
-// The posterior of the parameters
-// =====================================================================
-
-int dispersion_count(SimFamily f)
-{
-	switch (f)
-	{
-	case SimFamily::Gaussian:
-	case SimFamily::NegBin:
-	case SimFamily::Beta:
-		return 1;
-	case SimFamily::Student:
-		return 2;
-	default:
-		return 0;
-	}
-}
-
-// A matrix F with F F' = V: the Cholesky factor, or, for a covariance that is singular to machine precision (the
-// coefficients of a smooth shrunk to a straight line), the symmetric eigendecomposition with its rounding errors set
-// to zero.
-Eigen::MatrixXd covariance_root(const Eigen::MatrixXd &V)
-{
-	if (!V.allFinite()) throw std::runtime_error(degenerate_message);
-	Eigen::LLT<Eigen::MatrixXd> llt(V);
-	if (llt.info() == Eigen::Success) return llt.matrixL();
-	Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(0.5 * (V + V.transpose()));
-	const Eigen::VectorXd ev = es.eigenvalues();
-	if (es.info() != Eigen::Success || ev.minCoeff() < -1e-6 * ev.maxCoeff()) throw std::runtime_error(degenerate_message);
-	return es.eigenvectors() * ev.cwiseMax(0.0).cwiseSqrt().asDiagonal();
-}
-
-// The posterior of a model as a list of components: weight, mean and covariance of the coefficients, dispersion, and
-// covariance of the random effects. A fit without integration over hyperparameters has one, N(beta, vcov).
-class PosteriorComponents
-{
-public:
-
-	PosteriorComponents(const Model &model, SimFamily family) : m(model), pf(model.posterior), n_disp(dispersion_count(family)),
-		gaussian(family == SimFamily::Gaussian)
-	{
-		p = m.beta.size();
-		if (pf.is_mixture())
-		{
-			K = pf.ncomp;
-			if (pf.dim != p || (intptr_t) pf.weight.size() != K || (intptr_t) pf.mean.size() != K * p
-			    || pf.cov.dim() != p || pf.cov.components() != K || (intptr_t) pf.disp.size() != K * n_disp
-			    || (!pf.hyper_weight.empty() && (intptr_t) pf.hyper_weight.size() != K))
-				throw std::runtime_error(refit_message);
-			weight = pf.hyper_weight.empty() ? pf.weight : pf.hyper_weight;
-		}
-		else if (pf.kind == "gaussian")
-		{
-			if (m.vcov.ndim() != 2 || m.vcov.nrow() != p || m.vcov.ncol() != p) throw std::runtime_error(refit_message);
-			K = 1;
-			weight.assign(1, 1.0);
-		}
-		else
-		{
-			throw std::runtime_error(refit_message);
-		}
-		double sum = 0;
-		cdf.resize((size_t) K);
-		for (intptr_t k = 0; k < K; k++)
-		{
-			// A weight below the smallest normal double comes back as NaN from a saved analysis.
-			if (std::isnan(weight[(size_t) k])) weight[(size_t) k] = 0;
-			if (!(weight[(size_t) k] >= 0)) throw std::runtime_error(degenerate_message);
-			sum += weight[(size_t) k];
-			cdf[(size_t) k] = sum;
-		}
-		if (!(sum > 0) || !std::isfinite(sum)) throw std::runtime_error(degenerate_message);
-		for (intptr_t k = 0; k < K; k++) { cdf[(size_t) k] /= sum; weight[(size_t) k] /= sum; }
-
-		// The factors of the (... | g) terms, one after the other.
-		for (intptr_t g = 0; g < m.random_effects.size(); g++)
-		{
-			const intptr_t q = m.random_effects[g].nterms;
-			n_chol += q * (q + 1) / 2;
-		}
-		n_lambda = m.has_random_smooth_term() ? m.smooth_lambda_count() : 0;
-		if (pf.is_mixture())
-		{
-			if ((n_chol > 0 && (intptr_t) pf.re_chol.size() != K * n_chol)
-			    || (n_lambda > 0 && (intptr_t) pf.log_lambda.size() != K * n_lambda))
-				throw std::runtime_error(refit_message);
-		}
-		else if (n_lambda > 0 && m.smooth_log_lambda.size() != n_lambda)
-		{
-			throw std::runtime_error(refit_message);
-		}
-	}
-
-	// The component of a uniform number on [0, 1).
-	intptr_t draw(double u) const
-	{
-		const auto it = std::upper_bound(cdf.begin(), cdf.end(), u);
-		return std::min<intptr_t>(it - cdf.begin(), K - 1);
-	}
-
-	// Mean and covariance of the coefficients `cols` in component k.
-	Eigen::VectorXd mean(intptr_t k, const std::vector<intptr_t> &cols) const
-	{
-		Eigen::VectorXd v((intptr_t) cols.size());
-		for (size_t j = 0; j < cols.size(); j++)
-			v[(intptr_t) j] = pf.is_mixture() ? pf.mean[(size_t) (k * p + cols[j])] : m.beta[cols[j]];
-		return v;
-	}
-
-	Eigen::MatrixXd cov(intptr_t k, const std::vector<intptr_t> &cols) const
-	{
-		const intptr_t q = (intptr_t) cols.size();
-		Eigen::MatrixXd V(q, q);
-		for (intptr_t c = 0; c < q; c++)
-		{
-			for (intptr_t r = 0; r < q; r++)
-			{
-				const intptr_t i = cols[(size_t) r], j = cols[(size_t) c];
-				V(r, c) = pf.is_mixture() ? pf.cov.at(k, i, j) : m.vcov(i, j);
-			}
-		}
-		return V;
-	}
-
-	// sigma; theta; phi; (sigma, nu) of component k.
-	void dispersion(intptr_t k, double *disp) const
-	{
-		if (pf.is_mixture())
-		{
-			for (int j = 0; j < n_disp; j++) disp[j] = pf.disp[(size_t) (k * n_disp + j)];
-		}
-		else if (m.is_gaussian()) disp[0] = m.rse;
-		else if (m.is_negbin()) disp[0] = m.theta;
-		else if (m.is_beta()) disp[0] = m.phi;
-		else if (m.is_student()) { disp[0] = m.sigma; disp[1] = m.nu; }
-		for (int j = 0; j < n_disp; j++)
-			if (!std::isfinite(disp[j]) || disp[j] < 0) throw std::runtime_error(degenerate_message);
-	}
-
-	// Factor of the covariance of the random effects of group g in component k.
-	Eigen::MatrixXd group_factor(intptr_t k, intptr_t g) const
-	{
-		const intptr_t q = m.random_effects[g].nterms;
-		if (!pf.is_mixture()) return unpack_lower_triangle(m.random_effects[g].cov_chol.data(), q);
-		intptr_t pos = 0;
-		for (intptr_t h = 0; h < g; h++) pos += m.random_effects[h].nterms * (m.random_effects[h].nterms + 1) / 2;
-		return unpack_lower_triangle(pf.re_chol.data() + k * n_chol + pos, q);
-	}
-
-	// Factor of the coefficients of the random-effect smooth t in component k.
-	Eigen::MatrixXd smooth_factor(intptr_t k, intptr_t t) const
-	{
-		const double *ll = (pf.is_mixture() ? pf.log_lambda.data() + k * n_lambda : m.smooth_log_lambda.data())
-		                   + m.smooth_lambda_offset(t);
-		double disp[2] = {0, 0};
-		if (gaussian) dispersion(k, disp);
-		return redrawn_smooth_factor(m.smooth_terms[t], ll, gaussian ? disp[0] * disp[0] : 1.0, refit_message);
-	}
-
-	// One draw of the coefficients `cols` per replicate, in the columns of the result: replicate r takes the
-	// component comp[r] and the standard normal numbers of the column r of z.
-	//
-	// `rescaled` (Bayesian GAMs): the table's mean m and covariance V are those of the mixture corrected by
-	// importance sampling; with m0 and V0 the mean and covariance of the mixture, a draw b becomes
-	// m + F F0^-1 (b - m0), V = F F' and V0 = F0 F0' the Cholesky factorisations, which has mean m and covariance V.
-	// (The table moves and rescales the CDF of one linear function at a time; rescaling every coefficient by its own
-	// factor would not give the variance of their sums.)
-	Eigen::MatrixXd draw_coefficients(const std::vector<intptr_t> &comp, const Eigen::MatrixXd &z,
-	                                  const std::vector<intptr_t> &cols) const
-	{
-		const intptr_t q = (intptr_t) cols.size(), R = (intptr_t) comp.size();
-		Eigen::MatrixXd B(q, R);
-		if (q == 0) return B;
-		std::vector<std::vector<intptr_t>> at((size_t) K);
-		for (intptr_t r = 0; r < R; r++) at[(size_t) comp[(size_t) r]].push_back(r);
-		for (intptr_t k = 0; k < K; k++)
-		{
-			if (at[(size_t) k].empty()) continue;
-			const Eigen::VectorXd mk = mean(k, cols);
-			const Eigen::MatrixXd F = covariance_root(cov(k, cols));
-			for (intptr_t r : at[(size_t) k]) B.col(r) = mk + F * z.col(r);
-		}
-		if (pf.is_mixture() && pf.rescaled)
-		{
-			if (m.vcov.ndim() != 2 || m.vcov.nrow() != p || m.vcov.ncol() != p) throw std::runtime_error(refit_message);
-			Eigen::VectorXd m0 = Eigen::VectorXd::Zero(q), m1(q);
-			Eigen::MatrixXd V0 = Eigen::MatrixXd::Zero(q, q), V1(q, q);
-			for (intptr_t k = 0; k < K; k++)
-				if (weight[(size_t) k] > 0) m0 += weight[(size_t) k] * mean(k, cols);
-			for (intptr_t k = 0; k < K; k++)
-			{
-				if (!(weight[(size_t) k] > 0)) continue;
-				const Eigen::VectorXd d = mean(k, cols) - m0;
-				V0 += weight[(size_t) k] * (cov(k, cols) + d * d.transpose());
-			}
-			for (intptr_t a = 0; a < q; a++)
-			{
-				m1[a] = m.beta[cols[(size_t) a]];
-				for (intptr_t b = 0; b < q; b++) V1(a, b) = m.vcov(cols[(size_t) a], cols[(size_t) b]);
-			}
-			B.colwise() -= m0;
-			Eigen::LLT<Eigen::MatrixXd> f0(V0), f1(V1);
-			if (f0.info() == Eigen::Success && f1.info() == Eigen::Success)
-			{
-				f0.matrixL().solveInPlace(B);
-				B = (f1.matrixL() * B).eval();
-			}
-			else
-			{
-				for (intptr_t a = 0; a < q; a++)
-					if (V0(a, a) > 0 && V1(a, a) > 0) B.row(a) *= std::sqrt(V1(a, a) / V0(a, a));
-			}
-			B.colwise() += m1;
-		}
-		return B;
-	}
-
-private:
-
-	const Model &m;
-	const PosteriorForm &pf;
-	int n_disp = 0;
-	bool gaussian = false;
-	intptr_t p = 0, K = 0, n_chol = 0, n_lambda = 0;
-	std::vector<double> weight, cdf;
-};
-
 
 // =====================================================================
 // Replicated data sets
@@ -292,20 +56,20 @@ template<class Use>
 void simulate_replicates(const Model &m, SimFamily family, unsigned int seed, const std::vector<int> &which, Use &&use)
 {
 	const intptr_t n = m.nobs, p = m.beta.size(), R = (intptr_t) which.size();
-	const PosteriorComponents posterior(m, family);
+	const PosteriorComponents posterior(m, family, CHECKS);
 
 	// ── Terms redrawn, and the coefficients that are not ─────────────
 	std::vector<RedrawnEffect> effects;
 	std::vector<char> redrawn((size_t) p, 0);
 	for (intptr_t g = 0; g < m.random_effects.size(); g++)
-		effects.push_back({redrawn_group_design(m.random_effects[g], n, refit_message), {}});
+		effects.push_back({redrawn_group_design(m.random_effects[g], n, refit_message(CHECKS).c_str()), {}});
 	const intptr_t n_groups = (intptr_t) effects.size();
 	std::vector<intptr_t> smooths;
 	for (intptr_t t = 0; t < m.smooth_terms.size(); t++)
 	{
 		const auto &sm = m.smooth_terms[t];
 		if (!sm.is_random_smooth()) continue;
-		effects.push_back({redrawn_smooth_design(m, sm, refit_message), {}});
+		effects.push_back({redrawn_smooth_design(m, sm, refit_message(CHECKS).c_str()), {}});
 		smooths.push_back(t);
 		for (intptr_t c = sm.col_start; c < sm.col_start + sm.col_count; c++) redrawn[(size_t) c] = 1;
 	}
@@ -332,7 +96,7 @@ void simulate_replicates(const Model &m, SimFamily family, unsigned int seed, co
 			if (effects[e].factor.count(k)) continue;
 			effects[e].factor[k] = (intptr_t) e < n_groups ? posterior.group_factor(k, (intptr_t) e)
 			                                               : posterior.smooth_factor(k, smooths[e - (size_t) n_groups]);
-			if (!effects[e].factor[k].allFinite()) throw std::runtime_error(degenerate_message);
+			if (!effects[e].factor[k].allFinite()) throw std::runtime_error(degenerate_message(CHECKS));
 		}
 	}
 
@@ -646,7 +410,7 @@ PosteriorPredictiveResult compute_posterior_predictive(const Model &m, const Pos
 	const intptr_t n = m.nobs;
 	if (m.X.ndim() != 2 || m.X.nrow() != n || m.X.ncol() != m.beta.size() || m.y.size() != n
 	    || (!m.offset.empty() && m.offset.size() != n))
-		throw std::runtime_error(refit_message);
+		throw std::runtime_error(refit_message(CHECKS));
 
 	PosteriorPredictiveResult res;
 	const SimFamily family = sim_family(m.family, "Posterior predictive checks");

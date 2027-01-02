@@ -556,7 +556,7 @@ in which `else` is required.
 
 **List comprehension.** `[y for v in c]`, `[y for v in c if f]` (filter: `y` is not
 evaluated for a rejected item), and `[y for v in c if f else e]` (one result per item).
-Two variables are allowed, `ref` is not.
+Two variables are allowed, `ref` is not. `[y for i = a to b step s]` goes through numbers, as the counted loop does.
 
 ```
 var durations = [0.082, 0.015, 0.104]

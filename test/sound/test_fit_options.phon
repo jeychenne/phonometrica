@@ -60,4 +60,15 @@ assert(m9.coef_names[2] == "g[b]", "T4: treatment contrasts")
 assert(contains(error_of(function() fit("y ~ g", ds, contrasts = "helmert") end), "\"treatment\" or \"sum\""), "T4: unknown contrasts")
 assert(contains(error_of(function() fit("y ~ g", ds, contrasts = { "h": "sum" }) end), "'h' is not a variable of the formula"), "T4: unknown factor")
 
+# T5: the prior by position, followed by options.
+var prior5 = Prior()
+set_fixed(prior5, 0, 0.5)
+var m10 = fit("y ~ g", ds, "gaussian", prior5, max_iter = 100, contrasts = "sum")
+var m11 = fit("y ~ g", ds, prior5, contrasts = "sum")
+var m12 = fit("y ~ g", ds, prior = prior5, contrasts = "sum")
+assert(m10.coef_names[2] == "g[b-mean]" and m10.posterior_mean == m12.posterior_mean, "T5: same model with and without a name")
+assert(m11.posterior_mean == m12.posterior_mean, "T5: same model without a family")
+assert(contains(error_of(function() fit("y ~ g", ds, prior5, prior = prior5) end), "given twice"), "T5: two priors")
+assert(contains(error_of(function() fit("y ~ g", ds, prior5, fit_method = "ML") end), "does not apply to a Bayesian fit"), "T5: frequentist option")
+
 print("fit options: all tests passed")

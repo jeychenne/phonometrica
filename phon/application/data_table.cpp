@@ -26,6 +26,7 @@
 #include <phon/application/vowel_normalizer.hpp>
 #include <phon/application/semitone_columns.hpp>
 #include <phon/application/data_table.hpp>
+#include <phon/application/model_functions.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/concordance.hpp>
 #include <phon/utils/file_system.hpp>
@@ -1524,6 +1525,27 @@ void DataTable::initialize(Runtime &rt)
 			model.compute_pseudo_r2();
 			return Handle<Model>::make(std::move(model));
 		});
+	});
+
+	// fit(formula, data [, family], prior, options): the prior by position, followed by options, as in
+	// fit(f, data, "binomial", prior, max_iter = 500).
+	auto fit_with_prior = [fit_with_options](Isolate &iso, const String &formula, DataTable &data, const String &family,
+	                                         const Handle<stats::PriorSpec> &prior, Table options) -> Handle<Model> {
+		const Variant k = Variant::make(String("prior"));
+		if (options.contains(k))
+			iso.raise(String("[Value error] fit(): the prior is given twice"), 0);
+		options.set(k, Variant::make(prior));
+		return fit_with_options(iso, formula, data, family, options);
+	};
+	rt.add_function("fit",
+	                [fit_with_prior](Isolate &iso, const String &formula, DataTable &data,
+	                                 const Handle<stats::PriorSpec> &prior, const Table &options) -> Handle<Model> {
+		return fit_with_prior(iso, formula, data, String("gaussian"), prior, options);
+	});
+	rt.add_function("fit",
+	                [fit_with_prior](Isolate &iso, const String &formula, DataTable &data, const String &family,
+	                                 const Handle<stats::PriorSpec> &prior, const Table &options) -> Handle<Model> {
+		return fit_with_prior(iso, formula, data, family, prior, options);
 	});
 
 	// ── export_r() ──────────────────────────────────────────────────────
@@ -4458,17 +4480,20 @@ void DataTable::initialize(Runtime &rt)
 	rt.add_field<Model>("pareto_k_threshold", [](const Model &m) { return m.pareto_k_threshold; });
 	rt.add_field<Model>("loo_flagged", [](const Model &m) { return to_numarray(m.loo_flagged); });
 	rt.add_field<Model>("p_waic_i", [](const Model &m) { return to_numarray(m.p_waic_i); });
-	rt.add_field<Model>("posterior_mean", [](const Model &m) { return to_numarray(m.posterior_mean); });
-	rt.add_field<Model>("posterior_mode", [](const Model &m) { return to_numarray(m.posterior_mode); });
-	rt.add_field<Model>("posterior_median", [](const Model &m) { return to_numarray(m.posterior_median); });
-	rt.add_field<Model>("posterior_sd", [](const Model &m) { return to_numarray(m.posterior_sd); });
-	rt.add_field<Model>("ci_lower", [](const Model &m) { return to_numarray(m.ci_lower); });
-	rt.add_field<Model>("ci_upper", [](const Model &m) { return to_numarray(m.ci_upper); });
-	rt.add_field<Model>("pd", [](const Model &m) { return to_numarray(m.pd); });
+	// The functions that read the coefficients, and the arrays that have one value per coefficient.
+	register_model_functions(rt, [](const std::vector<ResultColumn> &columns, const String &label) -> Variant {
+		const auto &first = columns.front();
+		auto ds = Dataset::create_empty(intptr_t(first.numeric ? first.numbers.size() : first.texts.size()));
+		for (auto &c : columns)
+		{
+			if (c.numeric) ds->add_numeric_column(c.name, c.numbers);
+			else ds->add_text_column(c.name, c.texts);
+		}
+		ds->set_label(label, false);
+		return Variant::make(ds);
+	});
 	// Fixed-effect inference (frequentist).
 	rt.add_field<Model>("se", [](const Model &m) { return to_numarray(m.se); });
-	rt.add_field<Model>("stat", [](const Model &m) { return to_numarray(m.stat); });
-	rt.add_field<Model>("p", [](const Model &m) { return to_numarray(m.p); });
 	// The df of the reference distribution of each coefficient's test (see
 	// Model::coef_df): Satterthwaite's for Gaussian mixed models, n - p for
 	// linear models, n - edf for Gaussian GAMs, inf for z tests; NaN where it

@@ -178,6 +178,82 @@ assert(is_sorted(deck) or not is_sorted(deck), "shuffle keeps elements")  # triv
 var samp = sample([1, 2, 3, 4, 5], 3)
 assert(len(samp) == 3, "sample size")
 
+# --- random numbers: seed -----------------------------------------------------------
+function random_values()
+    var items = [i for i = 1 to 50]
+    shuffle(items)
+    return [random(), random(3), random("gaussian"), random(4, "poisson", mean = 20), items, sample(items, 5)]
+end
+set_seed(42)
+var random_first = random_values()
+var random_next = random_values()
+set_seed(42)
+assert(random_values() == random_first, "the same seed gives the same numbers")
+assert(random_next != random_first, "the numbers that follow are different")
+set_seed(43)
+assert(random_values() != random_first, "another seed gives other numbers")
+# Fixed values: they must be the same on every platform.
+set_seed(42)
+assert(abs(random() - 0.68728783837288) < 1e-13, "first number of seed 42")
+set_seed(1)
+var random_order = [1, 2, 3, 4, 5, 6]
+shuffle(random_order)
+assert(random_order == [5, 3, 4, 2, 1, 6], "shuffle with seed 1")
+assert(sample(random_order, 3) == [6, 3, 2], "sample with seed 1")
+
+# --- random numbers: distributions ----------------------------------------------------
+# Means and variances of 100,000 values, within 5 standard errors.
+function check_moments(label, x as Array, mu, v, kurtosis)
+    var n = len(x)
+    var m = sum(x) / n
+    var s = sum((x - m) * (x - m)) / (n - 1)
+    assert(abs(m - mu) < 5 * sqrt(v / n), "mean of {label}: {m} instead of {mu}")
+    assert(abs(s - v) < 5 * v * sqrt((kurtosis - 1) / n), "variance of {label}: {s} instead of {v}")
+end
+set_seed(2027)
+var many = 100000
+check_moments("random(n)", random(many), 0.5, 1 / 12, 1.8)
+check_moments("uniform", random(many, "uniform", min = -1, max = 3), 1, 16 / 12, 1.8)
+check_moments("gaussian", random(many, "gaussian", mean = 500, sd = 80), 500, 6400, 3)
+check_moments("student", random(many, "student", mean = 2, sigma = 3, nu = 10), 2, 9 * 10 / 8, 4)
+check_moments("binomial", random(many, "binomial", p = 0.3), 0.3, 0.21, 1.8)
+check_moments("poisson", random(many, "poisson", mean = 4), 4, 4, 3.25)
+check_moments("negbin", random(many, "negbin", mean = 4, theta = 2), 4, 12, 6.1)
+check_moments("beta", random(many, "beta", mean = 0.3, phi = 9), 0.3, 0.021, 2.9)
+check_moments("gamma", random(many, "gamma", shape = 4, rate = 2), 2, 1, 4.5)
+# A parameter can be an array; nan gives nan; no value at all is an empty array.
+var by_row = random("poisson", mean = @[0, 1e6, nan])
+assert(by_row[1] == 0 and abs(by_row[2] - 1e6) < 1e4 and is_nan(by_row[3]), "one mean per value")
+var table2 = @[1, 100; 2, 200]
+assert(random("gaussian", mean = table2[2, :], sd = 0) == @[2, 200], "a row of a matrix")
+assert(len(random(3, "gaussian", mean = @[1, 2, 3])) == 3, "number of values and array")
+assert(len(random(0)) == 0 and len(random(0, "gaussian")) == 0, "no value")
+
+function message_of(f as Function)
+    try
+        f()
+    catch e
+        return e.message
+    end
+    return "no error"
+end
+assert(contains(message_of(function() return random("normal") end), "unknown distribution"), "unknown distribution")
+assert(contains(message_of(function() return random(2, "poisson") end), "needs the option \"mean\""), "missing parameter")
+assert(contains(message_of(function() return random(2, "gaussian", var = 2) end), "unknown option"), "unknown option")
+assert(contains(message_of(function() return random(2, "gaussian", sd = -1) end), "not negative"), "negative SD")
+assert(contains(message_of(function() return random(2, "binomial", p = 1.5) end), "between 0 and 1"), "probability")
+assert(contains(message_of(function() return random(3, "gaussian", mean = @[1, 2]) end), "2 values instead of 3"), "length")
+assert(contains(message_of(function() return random(-1) end), "cannot be negative"), "negative number of values")
+
+# --- clock and date ---------------------------------------------------------------------
+var clock_start = get_clock()
+assert(get_clock() >= clock_start and clock_start >= 0, "get_clock")
+var date_parts = split(get_date(), "-")
+assert(len(date_parts) == 3 and len(date_parts[1]) == 4 and len(date_parts[3]) == 2, "get_date")
+assert(get_date("%d/%m") == date_parts[3] & "/" & date_parts[2] or get_date() != join(date_parts, "-"), "get_date with a format")
+assert(len(get_date("%H:%M:%S %%")) == 10, "time")
+assert(contains(message_of(function() return get_date("%q") end), "the codes of the format"), "unknown code")
+
 # --- list: set operations ---------------------------------------------------------
 var uni = unite([1, 2, 3], [3, 4, 5])
 assert(len(uni) == 5, "unite dedups the overlap")

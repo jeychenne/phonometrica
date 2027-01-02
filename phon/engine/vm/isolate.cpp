@@ -599,6 +599,20 @@ void Isolate::yield_now()
 	}
 }
 
+RandomStream &Isolate::random()
+{
+	if (!m_random)
+	{
+		if (!m_random_seeded)
+		{
+			std::random_device device;
+			m_random_key = (uint64_t(device()) << 32) | device();
+		}
+		m_random = std::make_unique<RandomStream>(m_random_key);
+	}
+	return *m_random;
+}
+
 void Isolate::idle()
 {
 	if (m_yield_hook)

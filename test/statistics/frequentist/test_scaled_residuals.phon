@@ -7,7 +7,7 @@
 #   * the residuals of eighteen models (six families, a GAM, an offset,
 #     mixed models with conditional and with unconditional simulation)
 #     equal the stored ones, bit for bit (they changed once, in
-#     fix batch 12, with the samplers of sampling.hpp), and follow DHARMa's
+#     fix batch 12, with the samplers of random_stream.hpp), and follow DHARMa's
 #     rule on the engine's simulations;
 #   * the K-S statistic, the dispersion test, the outlier count and its
 #     binomial p-value equal DHARMa 0.4.7's on the same simulations;

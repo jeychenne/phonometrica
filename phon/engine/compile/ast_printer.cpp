@@ -118,7 +118,14 @@ public:
 			h += n->else_expr ? " (conditional)" : " (filter)";
 		emit(h);
 		child(n->yield_expr.get());
-		child(n->collection.get());
+		if (n->start)
+		{
+			child(n->start.get());
+			child(n->stop.get());
+			child_or_none(n->step.get());
+		}
+		else
+			child(n->collection.get());
 		if (n->filter)
 			child(n->filter.get());
 		if (n->else_expr)

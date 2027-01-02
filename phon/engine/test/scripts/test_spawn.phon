@@ -154,3 +154,13 @@ for t in bursts do
     sum += wait(t)
 end
 assert(sum == 8 * 600, "a built-in function started by several threads")
+
+# --- random numbers of a thread after set_seed ---
+function draw_one()
+    return random()
+end
+set_seed(9)
+var random_thread = [wait(spawn draw_one()), wait(spawn draw_one()), random()]
+set_seed(9)
+assert([wait(spawn draw_one()), wait(spawn draw_one()), random()] == random_thread, "the same seed gives the same numbers in threads")
+assert(random_thread[1] != random_thread[2], "two threads have different numbers")

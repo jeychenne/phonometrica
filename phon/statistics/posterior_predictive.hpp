@@ -18,7 +18,7 @@
 //   - The random effects are drawn afresh from them, as for the scaled residuals, whether they are written (1 + x |
 //     g), s(g, bs=re) or s(x, g, bs=fs) (simulate_response.hpp). The replicates are therefore data sets with new
 //     speakers.
-//   - The response is drawn from its distribution, with the samplers of sampling.hpp: a seed gives the same
+//   - The response is drawn from its distribution, with the samplers of random_stream.hpp: a seed gives the same
 //     replicates on every platform, but for the last bits (see there).
 //
 // Until fix batch 23 the smooths were left out, the coefficients of most models were drawn independently, and the

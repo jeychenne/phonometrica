@@ -9,6 +9,7 @@ on:
       - 'phon/*.hpp'
       - 'phon/speech/speech_utils.*'
       - 'phon/statistics/**'
+      - 'phon/application/model_functions.*'
       - 'phon/engine/**'
       - 'phon/utils/**'
       - 'phon/third_party/**'

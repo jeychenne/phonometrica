@@ -7,6 +7,10 @@
 // macOS, and Windows alike. OS failures surface as FileSystemError and are re-raised
 // here as a script `[System error]`.
 
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <string>
 #include <vector>
 #include <phon/engine/lib/lib.hpp>
 #include <phon/engine/base/file_system.hpp>
@@ -62,6 +66,48 @@ bool bool_option(Isolate &iso, const Table &options, const char *fn, const char 
 	return value;
 }
 
+// The current local date and time, in a format made of numbers only: the names of days and months depend on the
+// language of the system, and strftime ends the program on Windows if a code is unknown.
+String format_date(Isolate &iso, const String &format)
+{
+	const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+	std::tm t{};
+#if PHON_WINDOWS
+	localtime_s(&t, &now);
+#else
+	localtime_r(&now, &t);
+#endif
+	std::string out;
+	auto add = [&out](int value, int width) {
+		char buf[16];
+		std::snprintf(buf, sizeof buf, "%0*d", width, value);
+		out += buf;
+	};
+	const std::string f(format.data(), static_cast<size_t>(format.size()));
+	for (size_t i = 0; i < f.size(); i++)
+	{
+		if (f[i] != '%')
+		{
+			out += f[i];
+			continue;
+		}
+		const char code = ++i < f.size() ? f[i] : '\0';
+		switch (code)
+		{
+		case 'Y': add(t.tm_year + 1900, 4); break;
+		case 'm': add(t.tm_mon + 1, 2); break;
+		case 'd': add(t.tm_mday, 2); break;
+		case 'H': add(t.tm_hour, 2); break;
+		case 'M': add(t.tm_min, 2); break;
+		case 'S': add(t.tm_sec, 2); break;
+		case '%': out += '%'; break;
+		default:
+			iso.raise(String("[Value error] get_date: the codes of the format are %Y, %m, %d, %H, %M, %S and %%"), 0);
+		}
+	}
+	return String(out);
+}
+
 } // namespace
 
 void set_script_arguments(std::vector<String> args)
@@ -78,6 +124,16 @@ void register_system_lib()
 		for (auto &a : script_arguments()) out.append(Variant(a.to_value()));
 		return out;
 	});
+
+	// get_clock(): seconds since a fixed moment, for the measurement of durations: it does not jump if the time of the
+	// system is changed.
+	const auto origin = std::chrono::steady_clock::now();
+	register_function("get_clock", [origin] {
+		return std::chrono::duration<double>(std::chrono::steady_clock::now() - origin).count();
+	});
+	// get_date([format]): the current local date, as 2027-01-31, or in another format.
+	register_function("get_date", [](Isolate &iso) { return format_date(iso, "%Y-%m-%d"); });
+	register_function("get_date", [](Isolate &iso, const String &format) { return format_date(iso, format); });
 
 	// exit([code]): end the script here. On the command line, `code` (0 by default) is the exit code of the process;
 	// in the application the script stops, and the application keeps running. See Isolate::exit_script.

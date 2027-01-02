@@ -22,8 +22,8 @@
 // reliability, this software is provided without a guarantee of being bug-free. In the event that discrepancies or
 // errors are discovered, the author will do his best to address them.
 
-// Compiled with -ffp-contract=off (CMakeLists.txt), like sampling.cpp: the simulated values are computed with the same
-// rounding on every processor (see sampling.hpp).
+// Compiled with -ffp-contract=off (CMakeLists.txt), like random_stream.cpp: the simulated values are computed with the same
+// rounding on every processor (see random_stream.hpp).
 
 #include <algorithm>
 #include <atomic>
@@ -37,7 +37,7 @@
 #include <boost/math/distributions/binomial.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
 #include <Eigen/Dense>
-#include <phon/statistics/sampling.hpp>
+#include <phon/engine/base/random_stream.hpp>
 #include <phon/statistics/scaled_residuals.hpp>
 #include <phon/statistics/simulate_response.hpp>
 
@@ -324,7 +324,7 @@ struct GridScorer
 // Families and samplers: simulate_response.hpp
 // =====================================================================
 
-// Kinds of the random streams (sampling.hpp, stream_key): ASCII words.
+// Kinds of the random streams (random_stream.hpp, stream_key): ASCII words.
 static constexpr uint64_t STREAM_RESPONSE = 0x726573706f6e7365ull;   // "response"
 static constexpr uint64_t STREAM_RANDOM_EFFECTS = 0x72616e646f6d6566ull;   // "randomef"
 static constexpr uint64_t STREAM_TIES = 0x7469657373747265ull;   // "tiesstre"

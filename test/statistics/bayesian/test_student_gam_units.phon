@@ -86,15 +86,18 @@ function su_check_units(tag as String, m as Object, hz as Object, c as Number, o
     var pm = m.posterior_mean
     var rm = hz.posterior_mean
     var rs = hz.posterior_sd
-    check_int(tag & ": number of parametric coefficients", len(pm), len(rm))
+    check_int(tag & ": number of coefficients", len(pm), len(rm))
     for j = 1 to len(rm) do
         var shift = 0.0
         if j == 1 then
             shift = o
         end
         check(tag & ": posterior mean[" & j & "]", (pm[j] - shift) / c, rm[j], 0.0, TOL * rs[j])
-        check(tag & ": posterior mode[" & j & "]", (m.posterior_mode[j] - shift) / c, hz.posterior_mode[j], 0.0, TOL * rs[j])
         check(tag & ": posterior SD[" & j & "]", m.posterior_sd[j] / c, rs[j], TOL, 0.0)
+        if is_nan(hz.ci_lower[j]) and is_nan(m.ci_lower[j]) then
+            continue # a basis function of a smooth term: no mode nor interval
+        end
+        check(tag & ": posterior mode[" & j & "]", (m.posterior_mode[j] - shift) / c, hz.posterior_mode[j], 0.0, TOL * rs[j])
         check(tag & ": 2.5% quantile[" & j & "]", (m.ci_lower[j] - shift) / c, hz.ci_lower[j], 0.0, TOL * rs[j])
         check(tag & ": 97.5% quantile[" & j & "]", (m.ci_upper[j] - shift) / c, hz.ci_upper[j], 0.0, TOL * rs[j])
     end

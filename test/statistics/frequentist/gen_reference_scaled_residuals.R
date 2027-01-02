@@ -12,7 +12,7 @@
 # (unconditional simulation, tags *_uncond); their tests are
 # Monte Carlo tests among the simulated data sets (see the header of
 # scaled_residuals.hpp). The simulated responses come from the samplers of
-# phon/statistics/sampling.hpp (fix batch 12), which give the same draws
+# phon/engine/base/random_stream.hpp (fix batch 12), which give the same draws
 # with every C++ standard library.
 #
 # What this script does:

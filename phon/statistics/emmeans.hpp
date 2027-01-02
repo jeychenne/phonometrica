@@ -450,6 +450,26 @@ private:
 };
 PosteriorDistribution posterior_distribution(const Model &model, const double *l, intptr_t len);
 
+//! A linear combination l'β of the coefficients of a model, with its interval and its test: linear_combination() in
+//! scripts. It is on the scale of the link, and the offset of the model is not added. Frequentist models: the reference
+//! distribution is that of a contrast (Model::contrast_df). Bayesian models: that of the coefficient table
+//! (posthoc_linear_posterior), and the posterior probability that l'β lies between rope[0] and rope[1], if given.
+struct LinearCombination
+{
+	double estimate = std::numeric_limits<double>::quiet_NaN();
+	double se = std::numeric_limits<double>::quiet_NaN();
+	double lower = std::numeric_limits<double>::quiet_NaN();
+	double upper = std::numeric_limits<double>::quiet_NaN();
+	double stat = std::numeric_limits<double>::quiet_NaN();   // frequentist
+	double df = std::numeric_limits<double>::quiet_NaN();     // frequentist: +∞ for a z test
+	double p_value = std::numeric_limits<double>::quiet_NaN(); // frequentist
+	double pd = std::numeric_limits<double>::quiet_NaN();     // Bayesian
+	double rope = std::numeric_limits<double>::quiet_NaN();   // Bayesian
+	String posterior_note;                                     // see EMMResult::posterior_note
+};
+LinearCombination linear_combination(const Model &model, const std::vector<double> &l, double conf_level = 0.95,
+                                     const double *rope = nullptr);
+
 //! The median and the 95% credible interval of a coefficient of a smooth in a
 //! Bayesian GAM (j: 0-based index in beta, from the number of parametric
 //! coefficients on): the quantiles of posterior_distribution(), as for the

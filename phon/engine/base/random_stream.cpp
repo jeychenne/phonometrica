@@ -1,4 +1,4 @@
-// Phonometrica — implementation of sampling.hpp.
+// Phonometrica — implementation of random_stream.hpp.
 // Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Credits: the Poisson sampler PTRS (RandomStream::poisson for mu >= 10) and log_gamma_fn are adapted from NumPy's
@@ -22,9 +22,9 @@
 // Compiled with -ffp-contract=off (see the header and CMakeLists.txt).
 
 #include <cmath>
-#include <phon/statistics/sampling.hpp>
+#include <phon/engine/base/random_stream.hpp>
 
-namespace phonometrica::stats {
+namespace phonometrica {
 
 double log_gamma_fn(double x)
 {
@@ -173,4 +173,4 @@ double RandomStream::negative_binomial(double mu, double theta)
 	return poisson(lambda);
 }
 
-} // namespace phonometrica::stats
+} // namespace phonometrica

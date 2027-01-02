@@ -260,6 +260,10 @@ import test_sum_contrasts
 # lmerTest for the degrees of freedom of mixed models.
 import test_joint_tests
 
+# The covariance matrix, the linear combinations of coefficients and the
+# random effects that scripts can read, against lme4 and lmerTest.
+import test_model_functions
+
 # Variance inflation factors of the terms of a model, vif(), against vif() of
 # car on the same model and on the model with centered covariates and sum
 # contrasts.

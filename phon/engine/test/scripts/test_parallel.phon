@@ -75,4 +75,18 @@ catch e as Error
 end
 assert(propagated, "a worker error re-raises on the caller")
 
+# --- random numbers: a seed gives the same results, whatever the thread ----------
+function draw_numbers(x)
+    return [random(), random("gaussian")]
+end
+set_seed(5)
+var drawn = parallel_map([i for i = 1 to 40], draw_numbers)
+var drawn_next = parallel_map([i for i = 1 to 40], draw_numbers)
+set_seed(5)
+assert(parallel_map([i for i = 1 to 40], draw_numbers) == drawn, "parallel_map after set_seed")
+assert(drawn_next != drawn, "another call gives other numbers")
+assert(drawn[1] != drawn[2], "each item has its own numbers")
+set_seed(5)
+assert(parallel_map([i for i = 1 to 3], draw_numbers) == [drawn[1], drawn[2], drawn[3]], "the numbers depend on the item, not on the number of items")
+
 print("parallel_map tests passed")

@@ -3,6 +3,7 @@
 # =====================================================================
 # List comprehensions:
 #     [ <yield> for <var> [, <var>] in <coll> [if <cond> [else <e>]] ]
+#     [ <yield> for <var> = <first> to <last> [step <step>] [if ...] ]
 #
 # Three shapes:
 #   no `if`            -> yield on every iteration (map)
@@ -170,6 +171,42 @@ end
 var from_compr16 = [function() return v * 2 end for v in [1, 2, 3]]
 assert(from_compr16[1]() == from_loop16[1](), "T16a: capture differs from 'for'")
 assert(from_compr16[3]() == from_loop16[3](), "T16b: capture differs from 'for'")
+
+# --- Counted form -----------------------------------------------------
+print("--- 17. numbers from a first to a last value ---")
+assert([i for i = 1 to 4] == [1, 2, 3, 4], "T17a")
+assert([i * i for i = 10 to 1 step -3] == [100, 49, 16, 1], "T17b: negative step")
+assert([i for i = 0 to 1 step 0.25] == [0, 0.25, 0.5, 0.75, 1], "T17c: decimal step")
+assert([i for i = 1 to 0] == [], "T17d: no number")
+assert([i for i = 1 to 10 step 2 if i != 5] == [1, 3, 7, 9], "T17e: filter")
+assert([i for i = 1 to 4 if i > 2 else 0] == [0, 0, 3, 4], "T17f: conditional")
+assert([[i * j for j = 1 to i] for i = 1 to 3] == [[1], [2, 4], [3, 6, 9]], "T17g: nested")
+# A conditional expression as the first value, the last one or the step is not the filter.
+var n17 = 5
+assert([i for i = (if n17 > 2 then 2 else 1 end) to if n17 > 2 then 4 else 9 end step if true then 2 else 1 end] == [2, 4], "T17h")
+
+print("--- 18. the counted form agrees with the loop ---")
+function squares18(n)
+    var offset = 100
+    return [offset + i * i for i = 1 to n]
+end
+var manual18 = []
+for i = 1 to 5 do
+    append(manual18, 100 + i * i)
+end
+assert(squares18(5) == manual18, "T18a: local variables")
+var i18 = 7
+var unused18 = [i18 for i18 = 1 to 3]
+assert(i18 == 7, "T18b: the variable belongs to the comprehension")
+var captured18 = [function() return v * 2 end for v = 1 to 3]
+assert(captured18[1]() == 6 and captured18[3]() == 6, "T18c: same capture rule as 'for'")
+var failed18 = false
+try
+    var l18 = [i for i = 1 to 3 step 0]
+catch e
+    failed18 = true
+end
+assert(failed18, "T18d: a step of 0 is an error, as in a loop")
 
 print("")
 print("==== ALL list comprehension tests passed ====")

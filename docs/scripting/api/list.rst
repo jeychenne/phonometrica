@@ -139,13 +139,13 @@ Returns ``true`` if the items are in ascending order.
 .. function:: reverse(ref list as List)
               shuffle(ref list as List)
 
-*Modifies the list.* Reverse the order of the items, or place them in a random order.
+*Modifies the list.* Reverse the order of the items, or place them in a random order (see :func:`set_seed` to always obtain the same one).
 
 ------------
 
 .. function:: sample(list as List, n as Integer)
 
-Returns ``n`` items that are drawn at random, without repetition.
+Returns ``n`` items that are drawn at random, without repetition (see also :func:`set_seed`).
 
 ------------
 

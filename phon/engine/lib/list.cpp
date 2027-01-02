@@ -17,7 +17,6 @@
 #include <phon/engine/vm/isolate.hpp>     // Isolate::raise
 
 #include <algorithm>
-#include <random>
 #include <vector>
 
 namespace phonometrica {
@@ -30,13 +29,6 @@ intptr_t last_index_of(const List &xs, const Variant &v)
 		if (value_equivalent(xs.get(i).value(), v.value()))
 			return i;
 	return 0;
-}
-
-// A shared, thread-local generator for sample/shuffle (never races across threads).
-std::mt19937_64 &rng()
-{
-	static thread_local std::mt19937_64 g(std::random_device{}());
-	return g;
 }
 
 // Three-way compare that raises a clear error on an unorderable pair (used by the
@@ -234,13 +226,15 @@ void register_list_lib()
 			xs.insert(pos, v);
 	});
 
-	// --- random (thread-local generator) ---
-	register_function("shuffle", [](List &xs) {
+	// --- random (the stream of the Isolate, see random.cpp) ---
+	register_function("shuffle", [](Isolate &iso, List &xs) {
 		std::vector<Variant> v;
 		v.reserve(static_cast<size_t>(xs.size()));
 		for (intptr_t i = 1; i <= xs.size(); ++i)
 			v.push_back(xs.get(i));
-		std::shuffle(v.begin(), v.end(), rng());
+		// Fisher–Yates: std::shuffle would give another order on another platform.
+		for (size_t i = v.size(); i > 1; --i)
+			std::swap(v[i - 1], v[static_cast<size_t>(iso.random().below(i))]);
 		List out;
 		for (auto &e : v)
 			out.append(e);
@@ -255,8 +249,8 @@ void register_list_lib()
 		// Partial Fisher–Yates: the first k slots become a uniform sample without replacement.
 		for (intptr_t i = 0; i < k; ++i)
 		{
-			std::uniform_int_distribution<intptr_t> pick(i, xs.size() - 1);
-			std::swap(idx[static_cast<size_t>(i)], idx[static_cast<size_t>(pick(rng()))]);
+			const auto pick = i + static_cast<intptr_t>(iso.random().below(static_cast<uint64_t>(xs.size() - i)));
+			std::swap(idx[static_cast<size_t>(i)], idx[static_cast<size_t>(pick)]);
 		}
 		List out;
 		for (intptr_t i = 0; i < k; ++i)

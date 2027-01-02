@@ -8,7 +8,7 @@
 # words: 7 minutes for one fit). It takes well under a second now. This
 # file checks the estimates against lme4; the time is guarded by ctest
 # (stats_mixed_timing runs timing_guard_mixed.phon, which imports this
-# file, with a time limit), since phon scripts have no clock.
+# file, with a time limit).
 # =====================================================================
 
 import stat_assert
