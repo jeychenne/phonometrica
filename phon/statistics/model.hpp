@@ -615,7 +615,9 @@ struct Model
 	// for analyses saved before 2027-01-01.
 	double mcse_loo = std::numeric_limits<double>::quiet_NaN();
 	Array<double> elpd_loo_i;  // per-observation LOO elpd (for comparison SE)
-	Array<double> pareto_k;    // per-observation Pareto k diagnostic (can be infinite)
+	// Per-observation Pareto k diagnostic (can be infinite); 0, as loo's reloo() has it, for an observation whose
+	// value does not come from the draws but from the posterior integrated again without it (LooRowOut).
+	Array<double> pareto_k;
 	// The value of k above which LOO-IC may be unreliable, for the number of
 	// draws of the fit (loo's min(1 - 1/log10(S), 0.7): 0.67 for 1000).
 	double pareto_k_threshold = std::numeric_limits<double>::quiet_NaN();
@@ -628,8 +630,8 @@ struct Model
 	// value may be unreliable, 0 elsewhere (an observation far from its
 	// leave-one-out prediction whose value could not be corrected, or whose
 	// removal moves the posterior of the hyperparameters away from the
-	// points of the integration; with a Gaussian response, where the posterior
-	// is integrated again without such an observation, only if this was not
+	// points of the integration; in the families with a dispersion parameter,
+	// where the posterior is integrated again without such an observation, only if this was not
 	// possible or would have taken too long). Empty otherwise.
 	Array<double> loo_flagged;
 

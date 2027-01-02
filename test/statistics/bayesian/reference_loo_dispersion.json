@@ -1,0 +1,148 @@
+{
+ "models": {
+  "negbin_plain_120_none": {
+   "family": "negbin",
+   "formula": "y ~ x + z",
+   "loo_ic": 551.9681661368021,
+   "loo_ic_mcse": 0.022353822876981153
+  },
+  "negbin_plain_40_extreme": {
+   "family": "negbin",
+   "formula": "y ~ x + z",
+   "loo_ic": 243.02442133673716,
+   "loo_ic_mcse": 0.04504653290847304
+  },
+  "negbin_plain_120_gross": {
+   "family": "negbin",
+   "formula": "y ~ x + z",
+   "loo_ic": 796.4624070269182,
+   "loo_ic_mcse": 0.06334846857343271
+  },
+  "negbin_random_120_none": {
+   "family": "negbin",
+   "formula": "y ~ x + z + (1 | g)",
+   "loo_ic": 613.6567270068231,
+   "loo_ic_mcse": 0.026082611036904416
+  },
+  "negbin_random_40_extreme": {
+   "family": "negbin",
+   "formula": "y ~ x + z + (1 | g)",
+   "loo_ic": 195.9036733903948,
+   "loo_ic_mcse": 0.05626128263972261
+  },
+  "negbin_random_120_gross": {
+   "family": "negbin",
+   "formula": "y ~ x + z + (1 | g)",
+   "loo_ic": 797.7132737149057,
+   "loo_ic_mcse": 0.04533116270283784
+  },
+  "negbin_crossed_120_none": {
+   "family": "negbin",
+   "formula": "y ~ x + z + (1 | g) + (1 | it)",
+   "loo_ic": 625.2412195168866,
+   "loo_ic_mcse": 0.17367512359576526
+  },
+  "negbin_crossed_120_gross": {
+   "family": "negbin",
+   "formula": "y ~ x + z + (1 | g) + (1 | it)",
+   "loo_ic": 761.7714950033799,
+   "loo_ic_mcse": 0.0660256380294301
+  },
+  "beta_plain_40_none": {
+   "family": "beta",
+   "formula": "y ~ x + z",
+   "loo_ic": -84.41462575160689,
+   "loo_ic_mcse": 0.024780018115969124
+  },
+  "beta_plain_40_gross": {
+   "family": "beta",
+   "formula": "y ~ x + z",
+   "loo_ic": 28.651167131225115,
+   "loo_ic_mcse": 0.05032058349142039
+  },
+  "beta_random_120_none": {
+   "family": "beta",
+   "formula": "y ~ x + z + (1 | g)",
+   "loo_ic": -239.60220319776064,
+   "loo_ic_mcse": 0.02097282691349915
+  },
+  "beta_random_40_extreme": {
+   "family": "beta",
+   "formula": "y ~ x + z + (1 | g)",
+   "loo_ic": -42.878673770440244,
+   "loo_ic_mcse": 0.052415552859152476
+  },
+  "beta_random_120_gross": {
+   "family": "beta",
+   "formula": "y ~ x + z + (1 | g)",
+   "loo_ic": -92.00875389915043,
+   "loo_ic_mcse": 0.05678223941620092
+  },
+  "beta_crossed_120_none": {
+   "family": "beta",
+   "formula": "y ~ x + z + (1 | g) + (1 | it)",
+   "loo_ic": -224.94669684038212,
+   "loo_ic_mcse": 0.03637385932971035
+  },
+  "beta_crossed_120_gross": {
+   "family": "beta",
+   "formula": "y ~ x + z + (1 | g) + (1 | it)",
+   "loo_ic": -81.76905478340828,
+   "loo_ic_mcse": 0.05399533329240714
+  },
+  "student_plain_40_none": {
+   "family": "student",
+   "formula": "y ~ x + z",
+   "loo_ic": 122.80683485740921,
+   "loo_ic_mcse": 0.028822999842041192
+  },
+  "student_plain_120_extreme": {
+   "family": "student",
+   "formula": "y ~ x + z",
+   "loo_ic": 361.8665649263975,
+   "loo_ic_mcse": 0.04102985414954167
+  },
+  "student_plain_120_gross": {
+   "family": "student",
+   "formula": "y ~ x + z",
+   "loo_ic": 383.09771217298737,
+   "loo_ic_mcse": 0.04770206187340433
+  },
+  "student_plain_40_gross": {
+   "family": "student",
+   "formula": "y ~ x + z",
+   "loo_ic": 170.60252486496637,
+   "loo_ic_mcse": 0.06637051799118543
+  },
+  "student_random_120_none": {
+   "family": "student",
+   "formula": "y ~ x + z + (1 | g)",
+   "loo_ic": 365.5245241566045,
+   "loo_ic_mcse": 0.030127536038954336
+  },
+  "student_random_120_extreme": {
+   "family": "student",
+   "formula": "y ~ x + z + (1 | g)",
+   "loo_ic": 387.5811753203728,
+   "loo_ic_mcse": 0.09426234480116004
+  },
+  "student_random_40_gross": {
+   "family": "student",
+   "formula": "y ~ x + z + (1 | g)",
+   "loo_ic": 175.99023997640492,
+   "loo_ic_mcse": 0.08214389310605444
+  },
+  "student_crossed_120_none": {
+   "family": "student",
+   "formula": "y ~ x + z + (1 | g) + (1 | it)",
+   "loo_ic": 361.5939457006022,
+   "loo_ic_mcse": 0.388305240910051
+  },
+  "student_crossed_120_gross": {
+   "family": "student",
+   "formula": "y ~ x + z + (1 | g) + (1 | it)",
+   "loo_ic": 459.14758137318137,
+   "loo_ic_mcse": 0.16742047643072935
+  }
+ }
+}

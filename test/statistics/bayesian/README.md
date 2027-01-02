@@ -36,7 +36,8 @@ bayesian/
   compared with Stan. The data and their licences are in
   `../../data/inla_gitbook/README.md`). `test_gaussian_loo` compares LOO-IC with
   fits without each observation, and `test_loo_outliers` the LOO-IC of Gaussian
-  mixed models and GAMs with independent calculations.
+  mixed models and GAMs with independent calculations; `test_loo_dispersion` does
+  the same for negative binomial, beta and Student-t models.
 - **Other R packages**: `emmeans` for marginal means (`test_posthoc`) and
   `loo` for the comparison of models (`test_comparison`).
 

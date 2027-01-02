@@ -2540,8 +2540,7 @@ using HyperEval = std::function<HyperPoint(const Eigen::VectorXd &phi, bool fit)
 // for the Gaussian family, whose conditional posterior is exactly Gaussian.
 using HyperBetaPrior = std::function<double(const Eigen::VectorXd &phi, const Eigen::VectorXd &beta)>;
 
-// The evaluation of the hyperparameters for the data without one row
-// (Gaussian family; LooRowOut).
+// The evaluation of the hyperparameters for the data without one row (LooRowOut).
 using HyperRowOut = std::function<HyperEval(intptr_t row)>;
 
 // The posterior mode of the hyperparameters and the Gaussian approximation
@@ -2800,6 +2799,86 @@ static ComponentCovariances::Levels smooth_levels(const std::vector<SmoothColumn
 	return out;
 }
 
+// The proposal from which hyper_integrate draws the hyperparameters.
+struct HyperProposal
+{
+	const HyperMode &mode;
+	// One tabulated density per axis.
+	// An axis is cut where the posterior cannot be evaluated (Student's ν
+	// outside [2, 1000]) while its density is still above e^-10 of the mode's.
+	// (A mode on a bound makes that coordinate an axis of its own, which the
+	// other axes leave alone: the box is then aligned with the axes.)
+	std::vector<AxisDensity> axes;
+	bool cut = false;
+	// With an axis cut, the product of the axis densities is 0 in parts of
+	// the region where the posterior is defined, when that region is not
+	// aligned with the axes: on a Student t GAM with ν close to its bound of
+	// 2 (audit A5b-F9, against Stan: the posterior SD of σ 19 % too small,
+	// 88 % of Stan's draws inside its 95 % interval) the eigen-axis that
+	// carries log ν is cut at z = 0.25 while the posterior extends beyond
+	// it at smaller σ. 30 % of the points are then drawn from a multivariate t
+	// with 5 degrees of freedom and scale 1.6 in z, as in the rule of mixed
+	// models with three or more hyperparameters (inla_hyper_rule), weighted by
+	// the posterior over the mixture 0.7 q_axes + 0.3 q_t; a point outside the
+	// region gets no weight (fix batch 26). Against Stan on that GAM: the
+	// posterior SD of σ 1.02 of Stan's, of ν 1.02, the slope's 1.01.
+	// The mixture is less efficient than the axes alone (on that GAM the
+	// effective sample size fell from 96 % of the points to about half):
+	// twice as many points, which brings the spread over seeds of the
+	// posterior SDs of σ and ν from 0.86-1.08 and 0.93-1.05 of Stan's to
+	// 0.91-1.03 and 0.93-1.01.
+	static constexpr double T_DF = 5.0, T_SCALE = 1.6, T_SHARE = 0.3;
+
+	HyperProposal(const HyperEval &eval, const HyperMode &mode_) : mode(mode_), axes((size_t) mode_.phi.size())
+	{
+		for (intptr_t j = 0; j < mode.phi.size(); j++)
+		{
+			double last[2] = {0.0, 0.0};
+			auto logdens = [&](double z) {
+				const double v = mode.nlp - eval(mode.phi + z * mode.T.col(j), false).nlp;
+				const int side = z > 0 ? 1 : 0;
+				if (!std::isfinite(v) && last[side] > -10.0 && !mode.on_bound) cut = true;
+				if (std::isfinite(v)) last[side] = v;
+				return v;
+			};
+			if (!axes[(size_t) j].tabulate(logdens, 0.25, 10.0, 15.0, mode.on_bound))
+			{
+				// Unusable slice: fall back on the Gaussian approximation.
+				axes[(size_t) j].tabulate([](double z) { return -0.5 * z * z; }, 0.25, 10.0, 15.0);
+			}
+		}
+	}
+
+	// `count` points (in z): a Latin hypercube on the axis densities and, with an axis cut, the share of the t component.
+	std::vector<Eigen::VectorXd> draw(intptr_t count, unsigned int seed_axes, unsigned int seed_t) const
+	{
+		const intptr_t d = mode.phi.size(), from_t = cut ? (intptr_t) std::llround(T_SHARE * (double) count) : 0;
+		std::vector<Eigen::VectorXd> out = axis_latin_hypercube(axes, count - from_t, seed_axes);
+		if (from_t > 0)
+		{
+			NormalStream normal(seed_t);
+			for (intptr_t k = 0; k < from_t; k++)
+			{
+				Eigen::VectorXd g(d);
+				for (intptr_t c = 0; c < d; c++) g[c] = normal();
+				double chi2 = 0;
+				for (int c = 0; c < (int) T_DF; c++) { const double e = normal(); chi2 += e * e; }
+				out.push_back(g * (T_SCALE / std::sqrt(chi2 / T_DF)));
+			}
+		}
+		return out;
+	}
+
+	// The density at z.
+	double density(const Eigen::VectorXd &z) const
+	{
+		double q = 1.0;
+		for (size_t j = 0; j < axes.size(); j++) q *= axes[j].density(z[(intptr_t) j]);
+		if (cut) q = (1.0 - T_SHARE) * q + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
+		return q;
+	}
+};
+
 // Gaussian GAMs: WAIC and LOO without draws up to this many points × rows ×
 // coefficients² (about a minute on one thread). 20,000 rows and four smooths,
 // 1.2e10, take 0.4 s on 8 threads, less than the draws, which leave a Monte
@@ -2847,90 +2926,28 @@ static constexpr double GAM_LOO_OPERATIONS = 5e11;
 // not close to Gaussian, e.g. between the two margins of a tensor product.)
 //
 // X, y: design and response on their original scale; offset may be empty.
+// without_row, eval_cost: for LooRowOut; the time of an evaluation of the
+// density on one thread, in nanoseconds (an estimate). box: that of the search.
 static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode &mode,
                             const std::vector<HyperCoord> &coords, intptr_t n_parametric,
                             const Eigen::Ref<const Eigen::MatrixXd> &X, const Eigen::Ref<const Eigen::VectorXd> &y,
                             const Array<double> &offset, const PriorSpec &priors,
                             const std::vector<SmoothColumnRange> &ranges, int density_threads,
-                            const HyperBetaPrior &beta_prior = nullptr, const HyperRowOut &without_row = nullptr)
+                            const HyperBetaPrior &beta_prior, const HyperRowOut &without_row, double eval_cost, const HyperBox &box = HyperBox())
 {
 	using namespace Eigen;
 	const intptr_t d = mode.phi.size(), n = X.rows(), p = X.cols();
 	intptr_t N = hyper_sample_size(d);
 
-	// ── Proposal: one tabulated density per axis ─────────────────
-	// An axis is cut where the posterior cannot be evaluated (Student's ν
-	// outside [2, 1000]) while its density is still above e^-10 of the mode's.
-	// (A mode on a bound makes that coordinate an axis of its own, which the
-	// other axes leave alone: the box is then aligned with the axes.)
-	std::vector<AxisDensity> axes((size_t) d);
-	bool cut = false;
-	for (intptr_t j = 0; j < d; j++)
-	{
-		double last[2] = {0.0, 0.0};
-		auto logdens = [&](double z) {
-			const double v = mode.nlp - eval(mode.phi + z * mode.T.col(j), false).nlp;
-			const int side = z > 0 ? 1 : 0;
-			if (!std::isfinite(v) && last[side] > -10.0 && !mode.on_bound) cut = true;
-			if (std::isfinite(v)) last[side] = v;
-			return v;
-		};
-		if (!axes[j].tabulate(logdens, 0.25, 10.0, 15.0, mode.on_bound))
-		{
-			// Unusable slice: fall back on the Gaussian approximation.
-			axes[j].tabulate([](double z) { return -0.5 * z * z; }, 0.25, 10.0, 15.0);
-		}
-	}
-
-	// ── Latin hypercube sample ───────────────────────────────────
-	// With an axis cut, the product of the axis densities is 0 in parts of
-	// the region where the posterior is defined, when that region is not
-	// aligned with the axes: on a Student t GAM with ν close to its bound of
-	// 2 (audit A5b-F9, against Stan: the posterior SD of σ 19 % too small,
-	// 88 % of Stan's draws inside its 95 % interval) the eigen-axis that
-	// carries log ν is cut at z = 0.25 while the posterior extends beyond
-	// it at smaller σ. 30 % of the points are then drawn from a multivariate t
-	// with 5 degrees of freedom and scale 1.6 in z, as in the rule of mixed
-	// models with three or more hyperparameters (inla_hyper_rule), weighted by
-	// the posterior over the mixture 0.7 q_axes + 0.3 q_t; a point outside the
-	// region gets no weight (fix batch 26). Against Stan on that GAM: the
-	// posterior SD of σ 1.02 of Stan's, of ν 1.02, the slope's 1.01.
-	constexpr double T_DF = 5.0, T_SCALE = 1.6, T_SHARE = 0.3;
-	// The mixture is less efficient than the axes alone (on that GAM the
-	// effective sample size fell from 96 % of the points to about half):
-	// twice as many points, which brings the spread over seeds of the
-	// posterior SDs of σ and ν from 0.86-1.08 and 0.93-1.05 of Stan's to
-	// 0.91-1.03 and 0.93-1.01.
-	if (cut) N = std::min<intptr_t>(2 * N, 1024);
-	// `count` points of the rule: a Latin hypercube on the axis densities and,
-	// with an axis cut, the share of the t component.
-	auto draw_rule = [&](intptr_t count, unsigned int seed_axes, unsigned int seed_t) {
-		const intptr_t from_t = cut ? (intptr_t) std::llround(T_SHARE * (double) count) : 0;
-		std::vector<VectorXd> out = axis_latin_hypercube(axes, count - from_t, seed_axes);
-		if (from_t > 0)
-		{
-			NormalStream normal(seed_t);
-			for (intptr_t k = 0; k < from_t; k++)
-			{
-				VectorXd g(d);
-				for (intptr_t c = 0; c < d; c++) g[c] = normal();
-				double chi2 = 0;
-				for (int c = 0; c < (int) T_DF; c++) { const double e = normal(); chi2 += e * e; }
-				out.push_back(g * (T_SCALE / std::sqrt(chi2 / T_DF)));
-			}
-		}
-		return out;
-	};
-	const intptr_t n_t = cut ? (intptr_t) std::llround(T_SHARE * (double) N) : 0;
+	// ── Proposal and its Latin hypercube sample (HyperProposal) ──
+	const HyperProposal from(eval, mode);
+	// Twice as many points where an axis is cut: see HyperProposal.
+	if (from.cut) N = std::min<intptr_t>(2 * N, 1024);
+	const std::vector<AxisDensity> &axes = from.axes;
+	auto draw_rule = [&](intptr_t count, unsigned int seed_axes, unsigned int seed_t) { return from.draw(count, seed_axes, seed_t); };
 	std::vector<VectorXd> zs = draw_rule(N, gam_rule_seed(), gam_rule_seed() + 2u);
 
-	// The density of the proposal at z.
-	auto proposal = [&](const VectorXd &z) {
-		double q = 1.0;
-		for (intptr_t j = 0; j < d; j++) q *= axes[j].density(z[j]);
-		if (n_t > 0) q = (1.0 - T_SHARE) * q + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
-		return q;
-	};
+	auto proposal = [&](const VectorXd &z) { return from.density(z); };
 	std::vector<HyperPoint> pts((size_t) N);
 	std::vector<VectorXd> phis((size_t) N);
 	std::vector<double> log_w((size_t) N, -std::numeric_limits<double>::infinity());
@@ -3670,7 +3687,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		if (diag_on)
 		{
 			std::fprintf(stderr, "\n=== PHON_DIAG_HYPER: d=%ld N=%ld effective sample size=%.1f%s ===\n",
-			             (long) d, (long) N, ess, n_t > 0 ? " (an axis cut: with the t component)" : "");
+			             (long) d, (long) N, ess, from.cut ? " (an axis cut: with the t component)" : "");
 			std::fprintf(stderr, "log marginal: over phi %.6f (SE %.4g, Pareto k %.3f), candidates %.6f (SE %.4g, Pareto k %.3f)\n",
 			             phi_integral.log_mean, phi_integral.se, phi_integral.k, cand_integral.log_mean, cand_integral.se,
 			             cand_integral.k);
@@ -3804,8 +3821,81 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	// The observations whose removal moves the posterior of the hyperparameters
 	// beyond the points of the rule are integrated again without them (LooRowOut).
 	bool without_draws = false;
+	const bool gauss = model.family == "gaussian";
+	LooRowOut row_out;
+	double log_ml_full = 0;
+	if (without_row && std::isfinite(phi_integral.log_mean) && std::isfinite(phi_integral.se))
 	{
-		const bool gauss = model.family == "gaussian";
+		// log p(y) for the evaluation f of the hyperparameters and its mode m: |det T| times the mean of the
+		// ratios over the points of the proposal, as for the log marginal likelihood above, with more points.
+		// Without the factor of the candidates (cand_integral) outside the Gaussian family: it is the same
+		// with and without the row, within its noise.
+		const intptr_t POINTS = gauss ? 2048 : 512;
+		auto log_integral = [&, d, POINTS](const HyperEval &f, const HyperMode &m, int threads, double &log_ml, double &se) {
+			const HyperProposal q(f, m);
+			const std::vector<VectorXd> z = q.draw(POINTS, gam_rule_seed(), gam_rule_seed() + 2u);
+			std::vector<double> lr((size_t) POINTS, -std::numeric_limits<double>::infinity());
+			for_each_index(threads, POINTS, [&](intptr_t k) {
+				const double at = q.density(z[(size_t) k]), v = f(m.phi + m.T * z[(size_t) k], false).nlp;
+				if (at > 0 && std::isfinite(v)) lr[(size_t) k] = m.nlp - v - std::log(at);
+			});
+			const ImportanceMean im = importance_log_mean(lr, POINTS);
+			log_ml = -m.nlp + im.log_mean + std::log(std::abs(m.T.determinant()));
+			se = im.se;
+			return std::isfinite(log_ml) && std::isfinite(se);
+		};
+		row_out.threads = density_threads;
+		row_out.least = 0.5;
+		row_out.begin = [&, log_integral]() {
+			double se = 0;
+			try
+			{
+				if (log_integral(eval, mode, density_threads, log_ml_full, se)) return se;
+			}
+			catch (const std::exception &) {}
+			return std::numeric_limits<double>::infinity();
+		};
+		// The factorisation without the row, then the evaluations of the density; one more integral for the data.
+		const double evals = (double) POINTS + 2.0 * (double) (d * d) + 80.0 * (double) d + 100.0;
+		row_out.most = (intptr_t) std::max(LOO_AGAIN_NANOSECONDS / (4.0 * (double) n * (double) (p * p) + evals * eval_cost) - 1.0, 1.0);
+		row_out.value = [&, log_integral](intptr_t i, double dist, int threads, double &elpd, double &se) {
+			try
+			{
+				const HyperEval f = without_row(i);
+				auto nlp = [&](const VectorXd &phi) { return f(phi, false).nlp; };
+				VectorXd start = mode.phi;
+				if (gauss)
+				{
+					// Without the row, the residual sum of squares falls by dist² σ²: where the search starts.
+					start[d - 1] += 0.5 * std::log(std::max(1.0 - dist * dist / (double) n, 0.05));
+				}
+				else
+				{
+					// Without an outlier the dispersion is smaller: θ and φ larger, σ smaller.
+					const bool student = model.family == "student";
+					const intptr_t j = student ? d - 2 : d - 1;
+					double best = nlp(start);
+					for (double shift : {0.5, 1.0, 1.5, 2.0, 3.0})
+					{
+						VectorXd moved = mode.phi;
+						moved[j] += student ? -0.5 * shift : shift;
+						const double v = nlp(moved);
+						if (!(v < best)) break;
+						best = v;
+						start = moved;
+					}
+				}
+				const HyperMode m = hyper_find_mode(nlp, start, 0.02, box);
+				double without = 0;
+				if (!log_integral(f, m, threads, without, se)) return false;
+				elpd = log_ml_full - without;
+				return true;
+			}
+			catch (const std::exception &) { return false; }
+		};
+	}
+	const LooRowOut *const rows_again = row_out.value ? &row_out : nullptr;
+	{
 		const bool has_off = !offset.empty();
 		Map<const VectorXd> off(has_off ? offset.data() : nullptr, has_off ? n : 0);
 		intptr_t n_pos = 0;
@@ -3900,7 +3990,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 				// beta_prior may keep the smoothing parameters of its last φ: called
 				// once with phi0 first, it only reads them on the threads below.
 				re.log_prior(VectorXd::Zero(pf));
-				without_draws = waic_loo_one_re_term(model, w_hyper, w_rule, em, ev, sw, ld, VectorXd(y), re, density_threads);
+				without_draws = waic_loo_one_re_term(model, w_hyper, w_rule, em, ev, sw, ld, VectorXd(y), re, density_threads, rows_again);
 			}
 		}
 		// The cavity rests on the normal approximation of β given φ. Where the
@@ -3937,64 +4027,8 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 						var.segment(r, b) = 2.0 * XH.cwiseProduct(Xb).rowwise().sum();
 					}
 				};
-			LooRowOut row_out;
-			double log_ml_full = 0;
-			if (gauss && without_row && std::isfinite(phi_integral.log_mean) && std::isfinite(phi_integral.se))
-			{
-				// log p(y) for the evaluation f of the hyperparameters and its mode m: |det T| times the mean of
-				// the ratios over a Latin hypercube on the axis densities, as for the log marginal likelihood
-				// below, with more points.
-				constexpr intptr_t POINTS = 2048;
-				auto log_integral = [&, d](const HyperEval &f, const HyperMode &m, int threads, double &log_ml, double &se) {
-					std::vector<AxisDensity> ax((size_t) d);
-					for (intptr_t j = 0; j < d; j++)
-						if (!ax[(size_t) j].tabulate([&](double z) { return m.nlp - f(m.phi + z * m.T.col(j), false).nlp; }, 0.25, 10.0, 15.0))
-							return false;
-					const std::vector<VectorXd> z = axis_latin_hypercube(ax, POINTS, gam_rule_seed());
-					std::vector<double> lr((size_t) POINTS, -std::numeric_limits<double>::infinity());
-					for_each_index(threads, POINTS, [&](intptr_t k) {
-						double q = 1.0;
-						for (intptr_t j = 0; j < d; j++) q *= ax[(size_t) j].density(z[(size_t) k][j]);
-						const double v = f(m.phi + m.T * z[(size_t) k], false).nlp;
-						if (q > 0 && std::isfinite(v)) lr[(size_t) k] = m.nlp - v - std::log(q);
-					});
-					const ImportanceMean im = importance_log_mean(lr, POINTS);
-					log_ml = -m.nlp + im.log_mean + std::log(std::abs(m.T.determinant()));
-					se = im.se;
-					return std::isfinite(log_ml) && std::isfinite(se);
-				};
-				row_out.threads = density_threads;
-				row_out.least = 0.5;
-				row_out.begin = [&, log_integral]() {
-					double se = 0;
-					try
-					{
-						if (log_integral(eval, mode, density_threads, log_ml_full, se)) return se;
-					}
-					catch (const std::exception &) {}
-					return std::numeric_limits<double>::infinity();
-				};
-				// The factorisation without the row, then the evaluations of the density.
-				const double evals = (double) POINTS + 2.0 * (double) (d * d) + 80.0 * (double) d + 100.0;
-				row_out.most = (intptr_t) std::max(LOO_AGAIN_NANOSECONDS / (4.0 * (double) n * (double) (p * p) + evals * (3.0 * (double) (p * p * p) + 20000.0)), 1.0);
-				row_out.value = [&, log_integral](intptr_t i, double dist, int threads, double &elpd, double &se) {
-					// Without the row, the residual sum of squares falls by dist² σ²: where the search starts.
-					try
-					{
-						const HyperEval f = without_row(i);
-						VectorXd start = mode.phi;
-						start[d - 1] += 0.5 * std::log(std::max(1.0 - dist * dist / (double) n, 0.05));
-						const HyperMode m = hyper_find_mode([&](const VectorXd &phi) { return f(phi, false).nlp; }, start, 0.02);
-						double without = 0;
-						if (!log_integral(f, m, threads, without, se)) return false;
-						elpd = log_ml_full - without;
-						return true;
-					}
-					catch (const std::exception &) { return false; }
-				};
-			}
 			without_draws = waic_loo_from_moments(model, w_hyper, std::move(em), std::move(ev), std::move(sw), ld, VectorXd(y),
-			                                      gaussian_moments, density_threads, gauss ? &row_out : nullptr);
+			                                      gaussian_moments, density_threads, rows_again);
 		}
 	}
 	if (!without_draws)
@@ -4059,6 +4093,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		{
 			compute_waic_from_loglik(model, loglik_matrix, n, S);
 			compute_loo_from_loglik(model, loglik_matrix, n, S);
+			if (rows_again) loo_rows_again(model, *rows_again);
 		}
 	}
 
@@ -6819,7 +6854,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		residual.name = "sd(residual)";
 		coords.push_back(residual);
 		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, smooth_ranges,
-		                stats_threads(), nullptr, without_row);
+		                stats_threads(), nullptr, without_row, 3.0 * (double) (p * p * p) + 20000.0);
 	}
 
 	return model;
@@ -7115,10 +7150,30 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		int iter = 0;
 	};
 
-	bool want_cov = false;
-	auto pirls = [&](const Family &F, const std::vector<double> &ll_lambda, const VectorXd &eta0,
-	                 const VectorXd &mu0, const VectorXd &beta0, bool have_beta0) -> PirlsFit
+	// The rows of a fit: those of the data, or the data without one (LooRowOut).
+	struct PirlsRows
 	{
+		Map<Matrix<double>> X;
+		Map<ColVector<double>> y;
+		VectorXd offset;   // empty: none
+	};
+	const PirlsRows all_rows{Xm, ym, has_off ? VectorXd(off) : VectorXd()};
+
+	bool want_cov = false;
+	auto pirls_on = [&](const PirlsRows &rows, const Family &F, const std::vector<double> &ll_lambda, const VectorXd &eta0,
+	                    const VectorXd &mu0, const VectorXd &beta0, bool have_beta0) -> PirlsFit
+	{
+		const Map<Matrix<double>> &Xm = rows.X;
+		const Map<ColVector<double>> &ym = rows.y;
+		const intptr_t n = Xm.rows();
+		auto full_eta = [&](const VectorXd &e) -> VectorXd {
+			if (rows.offset.size() > 0) return e + rows.offset;
+			return e;
+		};
+		auto design_qr = [&](const VectorXd &sw, const VectorXd *z, MatrixXd &R, VectorXd *f) {
+			if (gplan.active) grouped_tall_qr(Xm, sw, z, gplan, R, f, nullptr);   // all_rows: no plan for a Bayesian fit
+			else weighted_qr(Xm, sw, z, R, f);
+		};
 		PirlsFit f;
 		f.eta = eta0;
 		f.mu = mu0;
@@ -7342,6 +7397,10 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			f.score = -2.0 * f.ll / (double) n + 2.0 * tau / (double) n - 1.0;
 		}
 		return f;
+	};
+	auto pirls = [&](const Family &F, const std::vector<double> &ll_lambda, const VectorXd &eta0, const VectorXd &mu0,
+	                 const VectorXd &beta0, bool have_beta0) -> PirlsFit {
+		return pirls_on(all_rows, F, ll_lambda, eta0, mu0, beta0, have_beta0);
 	};
 
 	// ── Search over log10(λ_j) and the extra parameters ──────────
@@ -7990,6 +8049,8 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	// of n each); otherwise WAIC and LOO are drawn (hyper_integrate).
 	const bool keep_moments = 512.0 * 3.0 * 8.0 * (double) n <= 256.0 * 1024.0 * 1024.0;
 	PirlsFit anchor;   // the fit every evaluation is warm-started from
+	HyperBox box;
+	HyperRowOut without_row;
 	if (bayes)
 	{
 		if (!have_best)
@@ -7997,7 +8058,8 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		ref_sd = penalty_reference_sd(Xm, pen, smooth_ranges);
 		anchor = best;
 
-		hyper_eval = [&](const VectorXd &phi, bool fit) -> HyperPoint {
+		// With `fit`, for all the rows only.
+		auto hyper_on = [&](const PirlsRows &rows, const PirlsFit &from, const VectorXd &phi, bool fit) -> HyperPoint {
 			HyperPoint pt;
 			std::vector<double> ll(K), lt(n_theta);
 			double lp = 0;
@@ -8035,7 +8097,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			if (!std::isfinite(lp)) return pt;
 
 			if (fit) want_cov = true;
-			PirlsFit f = pirls(F, ll, anchor.eta, anchor.mu, anchor.beta, true);
+			PirlsFit f = pirls_on(rows, F, ll, from.eta, from.mu, from.beta, true);
 			if (fit) want_cov = false;
 			if (!std::isfinite(f.score)) return pt;
 			pt.nlp = f.score - lp;
@@ -8076,12 +8138,32 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			return pt;
 		};
 
+		hyper_eval = [&, hyper_on](const VectorXd &phi, bool fit) { return hyper_on(all_rows, anchor, phi, fit); };
+		// The same basis, penalties and reference SDs, warm-started from the same fit.
+		without_row = [&, hyper_on](intptr_t row) -> HyperEval {
+			struct Data { Matrix<double> X; ColVector<double> y; PirlsFit from; };
+			const auto data = std::make_shared<Data>();
+			auto drop = [&](const VectorXd &v) -> VectorXd {
+				VectorXd out(n - 1);
+				out << v.head(row), v.tail(n - 1 - row);
+				return out;
+			};
+			data->X.resize(n - 1, p);
+			data->X << Xm.topRows(row), Xm.bottomRows(n - 1 - row);
+			data->y = drop(ym);
+			data->from.eta = drop(anchor.eta);
+			data->from.mu = drop(anchor.mu);
+			data->from.beta = anchor.beta;
+			const PirlsRows rows{Map<Matrix<double>>(data->X.data(), n - 1, p), Map<ColVector<double>>(data->y.data(), n - 1),
+			                     has_off ? drop(off) : VectorXd()};
+			return [&, hyper_on, data, rows](const VectorXd &phi, bool) { return hyper_on(rows, data->from, phi, false); };
+		};
+
 		VectorXd start(K + n_theta);
 		for (intptr_t m = 0; m < K; m++) start[m] = std::log(ref_sd[m]) - 0.5 * M_LN10 * log_lambda[m];
 		for (intptr_t j = 0; j < n_theta; j++) start[K + j] = log_theta[j];
 		// The REML search leaves log ν free beyond its bounds, where nothing
 		// changes any more: start inside them, and search inside them.
-		HyperBox box;
 		if (fam.name == "student")
 		{
 			const double inf = std::numeric_limits<double>::infinity();
@@ -8461,7 +8543,9 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			return -0.5 * pen.quad(cached_ll, b) - 0.5 * prior_rows.quad(b);
 		};
 		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, smooth_ranges,
-		                stats_threads(), beta_prior);
+		                stats_threads(), beta_prior, fam.name == "negbin" || fam.name == "beta" || fam.name == "student" ? without_row : HyperRowOut(),
+		                // 2 to 5 ms for 840 rows and 48 coefficients, 0.4 ms for 120 and 11.
+		                2.0 * (double) n * (double) (p * p) + 10.0 * (double) (p * p * p) + 300000.0, box);
 		// The prior of ν, restricted to its box, as a density (fix batch 24).
 		if (fam.name == "student") model.log_marginal -= student_nu_box_log_mass(priors->student_nu);
 	}

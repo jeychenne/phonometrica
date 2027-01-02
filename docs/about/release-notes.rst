@@ -6,21 +6,17 @@ Release notes
 
 - **Excel files.** Datasets, imported columns and metadata can be read from Excel workbooks (``.xlsx``), and data tables can be exported to them. Excel is now the default format for new datasets and exports; CSV can be chosen instead in the preferences. See :ref:`xlsx-files`.
 
-- **Plots.** Vowel charts can show density contours, the movement of diphthongs and changes across generations. Distributions can be displayed as ridgelines, and rates as a function of a numeric variable, such as speech rate. Means and rates can give the same weight to every speaker, and colors can represent a measurement. Plots can also have logarithmic or semitone axes, panels by two variables, several measurements, reference lines and notes, and the categories can be reordered. The data can be displayed behind the predictions of a model, and a script can put several figures on the same page. The manual has a new section with a gallery of plots: see :ref:`plots`.
+- **Plots.** Vowel charts can show density contours, the movement of diphthongs and changes across generations. New options include ridgelines, rates as a function of a numeric variable, equal weight for every speaker, logarithmic and semitone axes, and panels by two variables. The data can be displayed behind the predictions of a model. The manual has a new section with a gallery of plots: see :ref:`plots`.
 
-- **Bayesian linear models.** LOO-IC and WAIC are now exact in models without random effects or smooth terms, even if the data contain outliers. In mixed models and GAMs, LOO-IC is no longer too low if there are outliers.
+- **Bayesian models.** LOO-IC is no longer too low in linear, negative binomial, beta and Student *t* models if the data contain outliers, and it is more accurate in logistic and count models with random effects. Linear, logistic and Poisson models with many correlated random effects (e.g. several random slopes per speaker) can now be fitted reliably (see :ref:`bayesian-range`). In linear, logistic and Poisson models without random effects, R² and the residuals now take the priors into account. A new warning indicates that the default priors are not suitable for strongly correlated predictors (see :ref:`prior-correlated-predictors`).
 
-- **Bayesian mixed models.** LOO-IC and WAIC are more accurate in logistic and count models, and linear, logistic and Poisson models with many correlated random effects (e.g. several random slopes per speaker) can now be fitted reliably. See :ref:`bayesian-range`.
+- **Model comparison.** Phonometrica now asks before it refits models by maximum likelihood to compare them, since this can take time. Comparing a GAM loaded from a saved analysis no longer closes the application. See :ref:`compare-reml`.
 
-- **Model comparison.** Phonometrica now asks before it refits models by maximum likelihood to compare them, since this can take time, and only refits them once. Comparing a GAM loaded from a saved analysis no longer closes the application. See :ref:`compare-reml`.
-
-- **Regular expressions.** Some matches were missed in queries, coding protocols and scripts: with alternatives, as in ``ʃ\w{2}s|d``, and with ``\w+`` or ``\w*`` followed by a diacritic, such as the tilde of a nasal vowel.
-
-- **Unicode 18.0.** Texts follow the latest version of the Unicode standard, with new phonetic letters and diacritics. Regular expressions follow version 17.0.
+- **Regular expressions and Unicode.** Some matches were missed in queries, coding protocols and scripts, for example with ``\w+`` followed by a diacritic, such as the tilde of a nasal vowel. Texts now follow version 18.0 of the Unicode standard, with new phonetic letters and diacritics.
 
 - **Metadata.** Codes such as ``007`` are no longer rejected when they are imported from a CSV file into a category that contains texts. Exporting metadata no longer replaces an existing file without asking.
 
-- **Scripting.** Cells, rows and columns of data tables can be selected with square brackets, as in ``data[1:100, ["Vowel", "F1"]]`` (see :ref:`table-brackets`). Values changed with ``set_cell()`` are now saved with the project. ``predict()`` now works with a data table that has just been loaded.
+- **Scripting.** Scripts can simulate data, for example to estimate the power of an experiment (see :ref:`random-numbers`), and use the random effects, posterior draws and linear combinations of coefficients of a model (see :ref:`statistics-type`). Parts of a data table can be selected with square brackets, as in ``data[1:100, ["Vowel", "F1"]]`` (see :ref:`table-brackets`), and values changed with ``set_cell()`` are now saved with the project. The script editor closes brackets and quotation marks automatically (see :ref:`script-editing`).
 
 1.1.0 (29/12/2026)
 ~~~~~~~~~~~~~~~~~~

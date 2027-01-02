@@ -41,6 +41,8 @@ Round a number down or up: ``floor(3.7)`` is 3, and ``ceil(3.2)`` is 4. They als
 
 ------------
 
+.. _random-numbers:
+
 Random numbers
 --------------
 

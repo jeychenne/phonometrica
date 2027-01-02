@@ -547,13 +547,17 @@ contribute more than 0.4 to :math:`p_{\text{WAIC}}`; their number is displayed.
   large data set, the remaining ones are flagged. Very large Gaussian GAMs (e.g. more than 50,000 observations and 150 coefficients) use 1000 draws
   instead.
 
+  Outliers are treated in the same way in negative binomial, beta and Student *t* models, with or without random effects or smooth terms, since they
+  also have a strong influence on the dispersion parameters (:math:`\theta`, :math:`\phi`, :math:`\sigma` and :math:`\nu`). If LOO-IC is computed from
+  draws, the observations whose Pareto :math:`k` is too high are removed in turn, and their :math:`k` is then set to 0.
+
 Binomial, Poisson and negative binomial models with one random term, including GAMs with a single smooth of the form ``s(Speaker, bs=re)``,
 combine the last two methods. The random effects are integrated by quadrature. If the model predicts all the observations well, the coefficients
 are also integrated by quadrature, and the observations are flagged as above. If the probability of some observations depends strongly on the
 coefficients, as is often the case with several predictors and a few hundred observations, WAIC and LOO-IC are instead computed from 1,000 to
 8,000 draws of the coefficients and the standard deviation of the random effects, weighted as above. The Pareto :math:`k` of each
 observation is then given. In the models with which this method was validated, the error of LOO-IC was less than 0.3, except for an extreme
-outlier, which was reported by its :math:`k`. In data sets with more than 16,000 observations, the quadrature is always used.
+outlier in a binomial or Poisson model, which is reported by its :math:`k`. In data sets with more than 16,000 observations, the quadrature is always used.
 
 If these models have several random terms, as in ``(1 | Speaker) + (1 | Word)``, WAIC and LOO-IC are always computed from weighted draws
 (1,000 to 8,000, depending on the size of the data), and the Pareto :math:`k` of each observation is given. The random effects of one term
@@ -571,6 +575,14 @@ therefore estimated with random nodes, which are different for each speaker in e
 **Monte Carlo error of LOO-IC.** If LOO-IC is computed from draws, or from sampled values of the hyperparameters, its value contains a
 Monte Carlo error, which the standard error of a difference between models does not include. It is estimated from 32 batches of draws,
 displayed next to LOO-IC from 0.5, and mentioned in a comparison of models if it is not negligible.
+
+**Accuracy of LOO-IC with outliers.** In negative binomial, beta and Student *t* models, LOO-IC was compared with independent calculations on 222
+data sets of 40 to 600 observations, without an outlier or with one of them. The error was 0.6 at most without an outlier and 0.8 with a mild one.
+With an extreme outlier (e.g. a count of 500 where 5 is expected), a larger error may remain, and it is *not* flagged: up to 1.3 in negative
+binomial models, and up to 1.6 in Student *t* models with 40 observations or two random terms. The largest error, 3.4, occurred in
+a Student *t* model with 40 observations whose :math:`\nu` was at its lower bound (2). This error does not come from the outlier itself but from the
+other observations, since the posterior of the coefficients is approximated by a normal distribution. A difference of this size between two models
+should not be interpreted if the data contain such an outlier.
 
 **Log marginal likelihood.** It is the integral over the hyperparameters that is computed for the estimation. With three or more
 hyperparameters, and in GAMs, it contains a Monte Carlo error, which is displayed. For binomial, Poisson and negative binomial models,

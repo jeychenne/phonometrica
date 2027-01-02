@@ -370,9 +370,10 @@ using LooMoments = std::function<void(intptr_t k, Eigen::VectorXd &mean, Eigen::
 // estimate): it sets the number of rows, the same on every machine.
 inline constexpr double LOO_AGAIN_NANOSECONDS = 4e10;
 
-// Integrates again around the posterior without one row (Gaussian response):
-// for the rows whose removal moves the posterior of the hyperparameters beyond
-// the points of the rule ("Rows left out" in mixed_model.cpp).
+// Integrates again around the posterior without one row (families with a
+// dispersion parameter: Gaussian, negative binomial, beta and Student-t): for
+// the rows whose removal moves the posterior of the hyperparameters beyond the
+// points of the rule ("Rows left out" in mixed_model.cpp).
 struct LooRowOut
 {
 	// log p(y) − log p(y without row i), and the standard error of the second
@@ -417,7 +418,8 @@ struct OneReTerm
 bool waic_loo_one_re_term(Model &model, const std::vector<double> &w, const std::vector<double> &laplace_w,
                           std::vector<Eigen::VectorXd> eta_mean,
                           std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,
-                          const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y, const OneReTerm &re, int threads);
+                          const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y, const OneReTerm &re, int threads,
+                          const LooRowOut *row_out = nullptr);
 
 // The number of variance and correlation parameters of the random terms from
 // which the results of a Bayesian mixed model have not been compared with a
@@ -435,6 +437,10 @@ bool waic_loo_from_moments(Model &model, const std::vector<double> &w, std::vect
                            std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,
                            const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y,
                            const LooMoments &moments = nullptr, int threads = 1, const LooRowOut *row_out = nullptr);
+
+// Replaces the elpd_loo of the rows whose Pareto k is above the threshold, in a
+// model whose LOO-IC comes from draws (their k is then 0: Model::pareto_k).
+void loo_rows_again(Model &model, const LooRowOut &row_out);
 
 } // namespace phonometrica::stats
 

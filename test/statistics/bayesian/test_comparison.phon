@@ -177,12 +177,17 @@ expect_true("a GAM: the summary says it", contains(comparison_text(gam, gam), "L
 text = comparison_text(outlier, outlier)
 expect_true("without draws: said", contains(text, "LOO-IC without draws: no observation flagged (good)"))
 expect_true("WAIC unreliable, LOO-IC reliable: said", contains(text, "2 of 30 observations above 0.4: WAIC may be unreliable; prefer LOO-IC"))
-# A GAM whose criteria come from plain draws, with a largest k of 0.90
-var plain_draws = fit("cnt ~ s(x) + s(g, bs=re)", load(resolve_data_path("model_comparison/few_per_group.tsv")), "negbin", Prior())
+# A GAM whose criteria come from plain draws, with a largest k of 0.81
+var plain_draws = fit("cnt ~ s(x) + s(g, bs=re)", load(resolve_data_path("model_comparison/few_per_group.tsv")), "poisson", Prior())
 check("plain draws: threshold of k", plain_draws.pareto_k_threshold, 2 / 3, 0.0, 0.000000000001)
 expect_true("plain draws: a Pareto k above the threshold", max(plain_draws.pareto_k) > plain_draws.pareto_k_threshold)
 text = comparison_text(plain_draws, plain_draws)
 expect_true("unreliable: said", contains(text, "LOO-IC may be unreliable, and so may WAIC"))
 expect_true("unreliable: WAIC not advised", not contains(text, "consider WAIC"))
+# With the negative binomial, the observations whose k is too high (0.90) are integrated again, and their k is 0
+# (test_loo_dispersion.phon); refits without each of them give the same contributions within 0.02.
+var again = fit("cnt ~ s(x) + s(g, bs=re)", load(resolve_data_path("model_comparison/few_per_group.tsv")), "negbin", Prior())
+expect_true("integrated again: no Pareto k above the threshold", max(again.pareto_k) <= again.pareto_k_threshold)
+expect_true("integrated again: the summary says it", contains(comparison_text(again, again), "Pareto k: all"))
 
 end_section()

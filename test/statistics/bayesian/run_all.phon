@@ -115,6 +115,10 @@ import test_gaussian_loo
 # sampling.
 import test_loo_outliers
 
+# The same for negative binomial, beta and Student-t models, with and without
+# random effects (2027-01-02); references by quadrature and importance sampling.
+import test_loo_dispersion
+
 # LOO-IC and WAIC of models with one random term and several predictors
 # (2026-12-31): the observations that are sensitive to the coefficients;
 # references by importance sampling, with the random effects integrated over
