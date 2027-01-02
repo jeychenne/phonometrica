@@ -5,6 +5,7 @@
 [![Statistics](https://github.com/jeychenne/phonometrica/actions/workflows/stats.yml/badge.svg?branch=main)](https://github.com/jeychenne/phonometrica/actions/workflows/stats.yml)
 [![Scripting engine](https://github.com/jeychenne/phonometrica/actions/workflows/engine.yml/badge.svg?branch=main)](https://github.com/jeychenne/phonometrica/actions/workflows/engine.yml)
 [![Documentation](https://github.com/jeychenne/phonometrica/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/jeychenne/phonometrica/actions/workflows/docs.yml)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25868879.svg)](https://doi.org/10.5281/zenodo.25868879)
 
 **An open platform for annotating and analyzing speech corpora.**
 
