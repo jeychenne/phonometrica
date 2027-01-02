@@ -24,6 +24,7 @@
 #include <phon/statistics/waic.hpp>
 #include <phon/statistics/psis.hpp>
 #include <phon/statistics/hyper_rule.hpp>
+#include <phon/statistics/parallel.hpp>
 
 namespace phonometrica::stats {
 
@@ -892,18 +893,94 @@ bool glm_posterior_mode(const Family &fam, const FixedEffectPrior &fp, const Eig
 
 // ── Binomial and Poisson: WAIC and LOO from weighted draws ───────────
 //
-// Log-likelihood of one observation from η (logit and log links), in the
-// forms of Family::loglik_at: accurate for every η.
-inline double glm_pointwise_eta(bool binomial, double y, double eta)
+// The log posterior and the pointwise log-likelihoods of a binomial or Poisson model without hyperparameters at many
+// draws of its coefficients, by blocks of draws and of observations: a matrix product gives the linear predictors of
+// a block, and the log-likelihoods are computed on whole columns (vectorized exp and log1p). The blocks are spread
+// over the threads; their limits do not depend on the number of threads, and neither do the results.
+class GlmDrawEvaluator
 {
-	if (binomial)
+public:
+	GlmDrawEvaluator(bool binomial, const FixedEffectPrior &fp, const Eigen::Map<Matrix<double>> &X, const ColVector<double> &y,
+	                 const Eigen::VectorXd &off)
+		: m_binomial(binomial), m_fp(fp), m_Xt(X.transpose()), m_y(y), m_off(off), m_constant(Eigen::VectorXd::Zero(y.size())),
+		  m_prior_constant(fp.nll(Eigen::VectorXd::Zero(X.cols()).eval()) - 0.5 * fp.quad(Eigen::VectorXd::Zero(X.cols()).eval()))
 	{
-		double ll = 0;
-		if (y != 0) ll -= y * detail::log1pexp(-eta);
-		if (y != 1) ll -= (1.0 - y) * detail::log1pexp(eta);
-		return ll;
+		if (!binomial)
+			for (intptr_t i = 0; i < y.size(); i++) m_constant[i] = log_gamma(y[i] + 1.0);
 	}
-	return y * eta - std::exp(eta) - log_gamma(y + 1.0);
+
+	// lp[t]: the log posterior at row t of `draws`, without the log-likelihood of observation `left_out` (-1: none),
+	// which goes to left_out_ll; -infinity where it is not finite. loglik (n x stored, the draws of an observation
+	// together) receives the log-likelihoods at the first `stored` draws.
+	void operator()(const Eigen::MatrixXd &draws, Eigen::VectorXd &lp, double *loglik, intptr_t stored,
+	                intptr_t left_out = -1, double *left_out_ll = nullptr) const
+	{
+		constexpr intptr_t DRAWS = 256, ROWS = 32;
+		const intptr_t T = draws.rows(), n = m_Xt.cols();
+		const double inf = std::numeric_limits<double>::infinity();
+		lp.resize(T);
+		const int threads = (double) n * (double) T > 2e5 ? stats_threads() : 1;
+		for_each_index(threads, (T + DRAWS - 1) / DRAWS, [&](intptr_t block) {
+			const intptr_t t0 = block * DRAWS, B = std::min(DRAWS, T - t0);
+			const intptr_t kept = std::clamp(stored - t0, (intptr_t) 0, B);
+			Eigen::MatrixXd E(B, ROWS);
+			Eigen::ArrayXd total = Eigen::ArrayXd::Zero(B), tmp(B);
+			for (intptr_t i0 = 0; i0 < n; i0 += ROWS)
+			{
+				const intptr_t R = std::min(ROWS, n - i0);
+				E.leftCols(R).noalias() = draws.middleRows(t0, B) * m_Xt.middleCols(i0, R);
+				for (intptr_t r = 0; r < R; r++)
+				{
+					const intptr_t i = i0 + r;
+					auto e = E.col(r).array();
+					if (m_off.size() == n) e += m_off[i];
+					const double yi = m_y[i];
+					if (m_binomial)
+					{
+						// -y log(1 + exp(-eta)) - (1 - y) log(1 + exp(eta))
+						tmp = (-e.abs()).exp().log1p();
+						e = yi * e.min(0.0) - (1.0 - yi) * e.max(0.0) - tmp;
+					}
+					else
+					{
+						tmp = e.exp();
+						e = yi * e - tmp - m_constant[i];
+					}
+					if (i == left_out) Eigen::Map<Eigen::ArrayXd>(left_out_ll + t0, B) = e;
+					else total += e;
+					if (kept > 0) Eigen::Map<Eigen::ArrayXd>(loglik + i * stored + t0, kept) = e.head(kept);
+				}
+			}
+			for (intptr_t t = 0; t < B; t++)
+			{
+				const double v = total[t] - m_prior_constant - 0.5 * m_fp.quad(draws.row(t0 + t));
+				lp[t0 + t] = std::isfinite(v) ? v : -inf;
+			}
+		});
+	}
+
+private:
+	bool m_binomial;
+	const FixedEffectPrior &m_fp;
+	Eigen::MatrixXd m_Xt;
+	const ColVector<double> &m_y;
+	const Eigen::VectorXd &m_off;
+	Eigen::VectorXd m_constant;
+	double m_prior_constant;
+};
+
+// Standardized draws of a p-dimensional t with DF degrees of freedom, a row each, in antithetic pairs.
+void standard_t_draws(NormalStream &normal_draw, int df, Eigen::MatrixXd &u)
+{
+	const intptr_t T = u.rows(), p = u.cols();
+	for (intptr_t t = 0; t < T; t += 2)
+	{
+		for (intptr_t j = 0; j < p; j++) u(t, j) = normal_draw();
+		double chi2 = 0;
+		for (int c = 0; c < df; c++) { const double e = normal_draw(); chi2 += e * e; }
+		u.row(t) *= 1.0 / std::sqrt(chi2 / (double) df);
+		if (t + 1 < T) u.row(t + 1) = -u.row(t);
+	}
 }
 
 // The upper triangular A with A A' = V (see bayesian_adjust).
@@ -917,6 +994,7 @@ bool upper_cholesky(const Eigen::MatrixXd &V, Eigen::MatrixXd &A)
 
 // WAIC and LOO of a binomial or Poisson model without hyperparameters, from
 // the draws of bayesian_adjust: T draws of β from a multivariate t, with
+// loglik their pointwise log-likelihoods (GlmDrawEvaluator), and
 // log_w the logarithm of the posterior density over that of the t, up to a
 // constant. Returns false, with the model untouched, if there are too few
 // of them.
@@ -945,30 +1023,16 @@ bool upper_cholesky(const Eigen::MatrixXd &V, Eigen::MatrixXd &A)
 // the k of their weights. The result replaces the first one if its k is
 // lower. The priors are those of the fit: the default ones, scaled to the
 // response, are not recomputed without the observation.
-bool glm_weighted_waic_loo(Model &model, const FixedEffectPrior &fp, const Eigen::Map<Matrix<double>> &Xm,
-                           const ColVector<double> &y, const Eigen::VectorXd &off, const Eigen::MatrixXd &draws,
-                           const Eigen::VectorXd &log_w, double ess)
+bool glm_weighted_waic_loo(Model &model, const GlmDrawEvaluator &evaluate, const std::vector<double> &loglik,
+                           const Eigen::MatrixXd &draws, const Eigen::VectorXd &log_w, double ess)
 {
 	const double inf = std::numeric_limits<double>::infinity();
-	const intptr_t n = Xm.rows(), p = Xm.cols(), T = draws.rows();
+	const intptr_t n = model.nobs, p = model.nfixed, T = draws.rows();
 	// Half of the 1000 draws of the normal approximation: with many
 	// coefficients the t and the normal posterior of a large sample differ
 	// enough for fewer draws to count (40 % for 50 coefficients).
 	constexpr double MIN_ESS = 500.0;
 	if (T < 1000 || draws.cols() != p || log_w.size() != T || !(ess >= MIN_ESS)) return false;
-	const bool binomial = model.family == "binomial";
-	const bool has_offset = off.size() == n;
-
-	std::vector<double> loglik((size_t) n * (size_t) T);
-	{
-		Eigen::VectorXd e(n);
-		for (intptr_t t = 0; t < T; t++)
-		{
-			e.noalias() = Xm * draws.row(t).transpose();
-			if (has_offset) e += off;
-			for (intptr_t i = 0; i < n; i++) loglik[(size_t) i * T + t] = glm_pointwise_eta(binomial, y[i], e[i]);
-		}
-	}
 
 	// WAIC: weights truncated at their mean times √T (Ionides 2008).
 	{
@@ -978,9 +1042,9 @@ bool glm_weighted_waic_loo(Model &model, const FixedEffectPrior &fp, const Eigen
 		W = W.cwiseMin(std::sqrt((double) T) / (double) T);
 		std::vector<double> lw((size_t) T);
 		for (intptr_t t = 0; t < T; t++) lw[(size_t) t] = W[t] > 0 ? std::log(W[t]) : -inf;
-		compute_waic_from_loglik(model, loglik, n, T, lw.data());
+		compute_waic_from_loglik(model, loglik, n, T, lw.data(), stats_threads());
 	}
-	compute_loo_from_loglik(model, loglik, n, T, log_w.data());
+	compute_loo_from_loglik(model, loglik, n, T, log_w.data(), stats_threads());
 	if (model.pareto_k.size() != n) return true;
 
 	// The observations whose ratios have a heavy tail, the heaviest first.
@@ -997,11 +1061,6 @@ bool glm_weighted_waic_loo(Model &model, const FixedEffectPrior &fp, const Eigen
 	const intptr_t Tr = 2 * std::max<intptr_t>(500, T / 8);   // a quarter of the draws
 	const intptr_t Mr = psis_tail_length(Tr);
 	const double threshold = std::min(model.pareto_k_threshold, pareto_k_threshold(Tr));
-	NormalStream normal_draw(20261227u);
-	std::vector<double> lw((size_t) T), exc((size_t) psis_tail_length(T)), lwr((size_t) Tr), excr((size_t) Mr);
-	std::vector<intptr_t> order((size_t) T), orderr((size_t) Tr);
-	Eigen::MatrixXd D(Tr, p);
-	Eigen::VectorXd lli(Tr), e(n), g(p);
 
 	// Mean and covariance of the rows of B under the weights exp(l), l
 	// relative to its maximum.
@@ -1015,9 +1074,17 @@ bool glm_weighted_waic_loo(Model &model, const FixedEffectPrior &fp, const Eigen
 		V = 0.5 * (V + V.transpose()).eval();
 	};
 
-	bool changed = false;
-	for (intptr_t i : flagged)
-	{
+	std::vector<double> new_k(flagged.size()), new_elpd(flagged.size());
+	std::vector<char> better(flagged.size(), 0);
+	for (size_t f = 0; f < flagged.size(); f++) new_k[f] = model.pareto_k[flagged[f]];
+	for_each_index(stats_threads(), (intptr_t) flagged.size(), [&](intptr_t f) {
+		const intptr_t i = flagged[(size_t) f];
+		// Draws of its own, so that the result does not depend on the other observations.
+		NormalStream normal_draw(mix_seeds(20261227u, (std::uint32_t) i));
+		std::vector<double> lw((size_t) T), exc((size_t) psis_tail_length(T)), lwr((size_t) Tr), excr((size_t) Mr);
+		std::vector<intptr_t> order((size_t) T), orderr((size_t) Tr);
+		Eigen::MatrixXd u(Tr, p), D(Tr, p);
+		Eigen::VectorXd lli(Tr), lp(Tr);
 		// The posterior without observation i, as the first draws see it.
 		double mx = -inf;
 		for (intptr_t t = 0; t < T; t++)
@@ -1025,45 +1092,26 @@ bool glm_weighted_waic_loo(Model &model, const FixedEffectPrior &fp, const Eigen
 			lw[(size_t) t] = log_w[t] == -inf ? -inf : log_w[t] - loglik[(size_t) i * T + t];
 			mx = std::max(mx, lw[(size_t) t]);
 		}
-		if (!std::isfinite(mx)) continue;
+		if (!std::isfinite(mx)) return;
 		for (intptr_t t = 0; t < T; t++) lw[(size_t) t] -= mx;
 		psis_smooth_tail(lw, order, exc, (intptr_t) exc.size());
 		Eigen::VectorXd m;
 		Eigen::MatrixXd V, A;
 		moments(draws, lw, m, V);
 
-		double best_k = model.pareto_k[i], best_elpd = model.elpd_loo_i[i];
-		bool better = false;
+		double best_k = new_k[(size_t) f];
 		for (int pass = 0; pass < MAX_PASSES; pass++)
 		{
 			if (!m.allFinite() || !upper_cholesky(V, A)) break;
-			double scale = 1.0, top = -inf;
+			standard_t_draws(normal_draw, (int) DF, u);
+			D.noalias() = u * A.transpose();
+			D.rowwise() += m.transpose();
+			evaluate(D, lp, nullptr, 0, i, lli.data());
+			double top = -inf;
 			for (intptr_t t = 0; t < Tr; t++)
 			{
-				if (t % 2 == 0)
-				{
-					for (intptr_t j = 0; j < p; j++) g[j] = normal_draw();
-					double chi2 = 0;
-					for (int c = 0; c < (int) DF; c++) { const double z = normal_draw(); chi2 += z * z; }
-					scale = 1.0 / std::sqrt(chi2 / DF);
-				}
-				else
-					g = -g;
-				const Eigen::VectorXd u = scale * g;
-				const Eigen::VectorXd b = m + A * u;
-				D.row(t) = b.transpose();
-				e.noalias() = Xm * b;
-				if (has_offset) e += off;
-				double others = 0;
-				for (intptr_t r = 0; r < n; r++)
-				{
-					const double l = glm_pointwise_eta(binomial, y[r], e[r]);
-					if (r == i) lli[t] = l;
-					else others += l;
-				}
-				const double lp = others - fp.nll(b);
-				const double log_q = -0.5 * (DF + (double) p) * std::log1p(u.squaredNorm() / DF);
-				lwr[(size_t) t] = std::isfinite(lp) && std::isfinite(lli[t]) ? lp - log_q : -inf;
+				const double log_q = -0.5 * (DF + (double) p) * std::log1p(u.row(t).squaredNorm() / DF);
+				lwr[(size_t) t] = std::isfinite(lp[t]) && std::isfinite(lli[t]) ? lp[t] - log_q : -inf;
 				top = std::max(top, lwr[(size_t) t]);
 			}
 			if (!std::isfinite(top)) break;
@@ -1092,18 +1140,21 @@ bool glm_weighted_waic_loo(Model &model, const FixedEffectPrior &fp, const Eigen
 			if (std::isfinite(elpd) && k < best_k)
 			{
 				best_k = k;
-				best_elpd = elpd;
-				better = true;
+				new_k[(size_t) f] = k;
+				new_elpd[(size_t) f] = elpd;
+				better[(size_t) f] = 1;
 			}
 			if (ess_r >= 0.5 * (double) Tr && k <= threshold) break;
 			if (pass + 1 < MAX_PASSES) moments(D, lwr, m, V);
 		}
-		if (better)
-		{
-			model.pareto_k[i] = best_k;
-			model.elpd_loo_i[i] = best_elpd;
-			changed = true;
-		}
+	});
+	bool changed = false;
+	for (size_t f = 0; f < flagged.size(); f++)
+	{
+		if (!better[f]) continue;
+		model.pareto_k[flagged[f]] = new_k[f];
+		model.elpd_loo_i[flagged[f]] = new_elpd[f];
+		changed = true;
 	}
 	if (changed) set_loo_totals(model);
 	return true;
@@ -1272,17 +1323,33 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 	// same quantity over the draws under W and under U (control variates, as
 	// for the correction of Bayesian GAMs: the difference vanishes where the
 	// posterior is normal, and is far less noisy than either estimate). The
-	// mean stays β̂ + δ. T is about what a quarter of a second allows, at most
-	// 64 000 (with 16 000 the bounds of the audit's cases were up to 0.066 SD
-	// off, with 64 000 0.03); below 1000 (tens of thousands of rows, where
-	// the posterior is normal to within its rounding) the normal
-	// approximation is kept.
+	// mean stays β̂ + δ.
+	//
+	// T is at most 64 000 (with 16 000 the bounds of the audit's cases were up
+	// to 0.066 SD off, with 64 000 0.03) and decreases with the size of the
+	// data: the constant is a quarter of a second for one draw at a time on
+	// one thread, as the first version did; by blocks and on 8 threads it is
+	// 0.03 to 0.07 s (2027-01-01). Up to 5000 rows, it is at least 16 000, and
+	// WAIC and LOO take the first `stored` draws, at least 4000: they need the
+	// log-likelihood of every observation at each of these draws (160 MB at
+	// most). With the budget alone, 1000 to 1500 draws were left from about
+	// 2200 rows on: their effective size was below RELIABLE_DRAWS_ESS, and a
+	// model with an ordinary posterior had the warning below (786 of 1154
+	// draws for 3000 rows and 12 coefficients). From about 4000 rows on there
+	// were none, and with rare events (12 successes in 5000 rows) the bounds
+	// of the normal approximation were up to 0.25 SD off, against 0.05. With
+	// 4000 draws for the coefficients too, the bounds of ordinary posteriors
+	// were noisier than those of the normal approximation (25 coefficients
+	// and 3000 rows: up to 0.16 SD off; with 16 000, 0.04). Beyond 5000 rows
+	// the normal approximation is kept (T below 1000).
 	Eigen::MatrixXd post_var = Sigma;
 	std::vector<DrawSummary> from_draws;
 	// The draws and their weights, kept for WAIC and LOO.
 	Eigen::MatrixXd kept_draws;
 	Eigen::VectorXd kept_log_w;
+	std::vector<double> loglik;
 	double kept_ess = 0.0;
+	const GlmDrawEvaluator evaluate(model.family == "binomial", fp, Xm, y, off);
 	// A sample of them, for the post hoc functions and predict(), and the normal
 	// distribution under which their second weights are taken.
 	ShapeDraws shape_draws;
@@ -1290,7 +1357,13 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 	Eigen::MatrixXd ref_var;
 	{
 		const double cost = (double) n * ((double) p + 60.0) + 3.0 * (double) p * (double) p;
-		const intptr_t T = 2 * (intptr_t) std::min(32000.0, 0.5 * 2.5e8 / cost);
+		constexpr intptr_t MAX_ROWS = 5000, MIN_DRAWS = 16000, MIN_STORED = 4000;
+		intptr_t T = 2 * (intptr_t) std::min(32000.0, 0.5 * 2.5e8 / cost), stored = T;
+		if (n <= MAX_ROWS)
+		{
+			stored = std::max(T, MIN_STORED);
+			T = std::max(T, MIN_DRAWS);
+		}
 		// The scale of the draws is the upper triangular A with A A' = Σ (the
 		// Cholesky factor of Σ with its rows and columns in reverse order,
 		// reversed): a change of origin or unit of a predictor maps β by an
@@ -1309,33 +1382,22 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 			Eigen::MatrixXd draws(T, p);
 			Eigen::VectorXd log_w(T), log_u(T), W, U;
 			NormalStream normal_draw(20261226u);
+			Eigen::MatrixXd u(T, p);
+			loglik.resize((size_t) n * (size_t) stored);
 			// Draws from a t centred at `centre` with scale L L'; W as above, and
 			// U against N(centre, L L'), which is N(β̂, Σ) in the first pass; the
 			// effective sample size of W.
 			auto draw = [&](const Eigen::VectorXd &centre, const Eigen::MatrixXd &L) -> double {
-				const Eigen::MatrixXd L_inv = L.triangularView<Eigen::Upper>().solve(Eigen::MatrixXd::Identity(p, p));
-				Eigen::VectorXd g(p);
-				double scale = 1.0;
+				standard_t_draws(normal_draw, (int) DF, u);
+				draws.noalias() = u * L.transpose();
+				draws.rowwise() += centre.transpose();
+				evaluate(draws, log_w, loglik.data(), stored);
 				for (intptr_t t = 0; t < T; t++)
 				{
-					if (t % 2 == 0)
-					{
-						for (intptr_t j = 0; j < p; j++) g[j] = normal_draw();
-						double chi2 = 0;
-						for (int c = 0; c < (int) DF; c++) { const double e = normal_draw(); chi2 += e * e; }
-						scale = 1.0 / std::sqrt(chi2 / DF);
-					}
-					else
-						g = -g;
-					const Eigen::VectorXd u = scale * g;   // L⁻¹(β − centre)
-					const Eigen::VectorXd b = centre + L * u;
-					draws.row(t) = b.transpose();
-					ColVector<double> e = Xm * b;
-					if (off.size() == n) e += off;
-					const double lp = fam.loglik_at(y, e, fam.linkinv(e)) - fp.nll(b);
-					const double log_q = -0.5 * (DF + (double) p) * std::log1p(u.squaredNorm() / DF);
-					log_w[t] = std::isfinite(lp) ? lp - logpost - log_q : -std::numeric_limits<double>::infinity();
-					log_u[t] = -0.5 * (L_inv * (b - centre)).squaredNorm() - log_q;
+					const double r2 = u.row(t).squaredNorm();   // of L⁻¹(β − centre)
+					const double log_q = -0.5 * (DF + (double) p) * std::log1p(r2 / DF);
+					log_w[t] -= logpost + log_q;
+					log_u[t] = -0.5 * r2 - log_q;
 				}
 				if (!std::isfinite(log_w.maxCoeff())) return 0.0;
 				W = (log_w.array() - log_w.maxCoeff()).exp();
@@ -1344,32 +1406,60 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 				U /= U.sum();
 				return 1.0 / W.squaredNorm();
 			};
+			NormalStream stream = normal_draw;   // that of the draws that are kept
 			double ess = draw(beta_map, L0);
+			// The effective size that a normal posterior would have with these
+			// draws: the t is further from a normal distribution the more
+			// coefficients there are (0.9 T for 2, 0.4 T for 50).
+			const double normal_ess = ess > 0.0 ? 1.0 / U.squaredNorm() : 0.0;
+			const bool far = !(ess >= 2.0 / 3.0 * normal_ess);
 			// Far from the normal approximation (separated data, whose posterior
 			// rests on the prior on one side, far beyond the curvature at the
 			// mode): the t again, at the mean and with the covariance of the
 			// weighted draws, up to three times while fewer than half of the
 			// draws count; the estimates are then those of the weighted draws
-			// alone (the normal approximation is no reference there).
+			// alone (the normal approximation is no reference there). With many
+			// coefficients, a covariance from a few hundred effective draws is
+			// worse than that of the mode, and the next one worse still
+			// (effective size 642, 270, 54, 11 for 400 rows and 50
+			// coefficients): the best draws are kept. Until 2027-01-01 `far`
+			// was left out, and many coefficients were enough for all this, with
+			// the warning below.
 			bool adapted = false;
 			ref_mean = beta_map;
 			ref_var = Sigma;
-			for (int pass = 0; pass < 3 && ess > 0.0 && ess < 0.5 * (double) T; pass++)
+			if (far)
 			{
-				const Eigen::VectorXd m = draws.transpose() * W;
-				const Eigen::MatrixXd c = draws.rowwise() - m.transpose();
-				Eigen::MatrixXd V = c.transpose() * W.asDiagonal() * c;
-				V = 0.5 * (V + V.transpose()).eval();
-				Eigen::MatrixXd A;
-				if (!m.allFinite() || !upper_factor(V, A)) break;
-				ess = draw(m, A);
-				adapted = true;
-				ref_mean = m;
-				ref_var = V;
+				Eigen::MatrixXd best_L = L0;
+				double best_ess = ess;
+				for (int pass = 0; pass < 3 && ess > 0.0 && ess < 0.5 * (double) T; pass++)
+				{
+					const Eigen::VectorXd m = draws.transpose() * W;
+					const Eigen::MatrixXd c = draws.rowwise() - m.transpose();
+					Eigen::MatrixXd V = c.transpose() * W.asDiagonal() * c;
+					V = 0.5 * (V + V.transpose()).eval();
+					Eigen::MatrixXd A;
+					if (!m.allFinite() || !upper_factor(V, A)) break;
+					const NormalStream before = normal_draw;
+					ess = draw(m, A);
+					if (!(ess > best_ess)) continue;
+					stream = before;
+					best_ess = ess;
+					best_L = A;
+					adapted = true;
+					ref_mean = m;
+					ref_var = V;
+				}
+				if (ess < best_ess)
+				{
+					// The best draws again.
+					normal_draw = stream;
+					ess = draw(ref_mean, best_L);
+				}
 			}
 			// Diagnostic (PHON_DIAG_HYPER, as for the GAMs in regression.cpp).
 			if (const char *diag = std::getenv("PHON_DIAG_HYPER"); diag && diag[0] && diag[0] != '0')
-				std::fprintf(stderr, "[PHON_DIAG_HYPER] weighted draws: effective sample size %.1f of %ld%s\n", ess, (long) T,
+				std::fprintf(stderr, "[PHON_DIAG_HYPER] weighted draws: effective sample size %.1f of %ld (normal: %.1f)%s\n", ess, (long) T, normal_ess,
 				             adapted ? " (adapted)" : "");
 			// Too few draws that count (separated data with many predictors,
 			// and a wide prior): say so. Against Stan on six separated models
@@ -1377,8 +1467,12 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 			// at 5 %) from an effective size of 1100 on, and up to 15 % off
 			// with the bounds 0.2 to 0.3 SD off at 44; at 1, the bounds are 2 to
 			// 3 SDs off and the normal approximation, which is then kept, is
-			// all there is (2026-12-22).
-			if (ess < RELIABLE_DRAWS_ESS)
+			// all there is (2026-12-22). If the posterior is close to normal
+			// and the coefficients alone are too many for the t, the normal
+			// approximation is kept without a warning.
+			if (!far && ess < 0.5 * RELIABLE_DRAWS_ESS)
+				ess = 0.0;
+			else if (far && ess < RELIABLE_DRAWS_ESS)
 			{
 				const bool dropped = ess < USABLE_DRAWS_ESS;
 				String warn = String::format(
@@ -1409,23 +1503,25 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 				if (Eigen::LLT<Eigen::MatrixXd>(corrected).info() == Eigen::Success) post_var = corrected;
 				const std::vector<double> probs = {0.025, 0.5, 0.975};
 				const Eigen::VectorXd none;
-				for (intptr_t j = 0; j < p; j++)
-				{
+				from_draws.resize((size_t) p);
+				for_each_index(stats_threads(), p, [&](intptr_t j) {
 					const double sd_j = std::sqrt(std::max(Sigma(j, j), 0.0));
 					std::vector<double> ref_q(probs.size());
 					for (size_t a = 0; a < probs.size(); a++)
 						ref_q[a] = beta_map[j] + sd_j * boost::math::quantile(boost::math::normal_distribution<double>(), probs[a]);
 					const double ref_cdf0 = sd_j > 0 ? boost::math::cdf(boost::math::normal_distribution<double>(), -beta_map[j] / sd_j)
 					                                  : (beta_map[j] >= 0 ? 0.0 : 1.0);
-					from_draws.push_back(control_variate_summary(draws.col(j), W, adapted ? none : U, probs, ref_q, ref_cdf0));
-				}
+					from_draws[(size_t) j] = control_variate_summary(draws.col(j), W, adapted ? none : U, probs, ref_q, ref_cdf0);
+				});
 			}
 			if (ess > 0.0)
 			{
 				shape_draws = make_shape_draws(draws, W, U, beta_post, post_var, 0.5);
-				kept_ess = ess;
-				kept_draws = std::move(draws);
-				kept_log_w = std::move(log_w);
+				// For WAIC and LOO, the draws whose log-likelihoods are stored.
+				kept_draws = draws.topRows(stored);
+				kept_log_w = log_w.head(stored);
+				const Eigen::ArrayXd w = (kept_log_w.array() - kept_log_w.maxCoeff()).exp();
+				kept_ess = w.sum() * w.sum() / w.square().sum();
 			}
 		}
 	}
@@ -1501,30 +1597,27 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 	}
 
 	// WAIC and LOO: from the weighted draws above (glm_weighted_waic_loo);
-	// without them (tens of thousands of rows, or too few draws that count),
+	// without them (more than 5000 rows, or too few draws that count),
 	// from draws of β from N(beta, Σ).
-	if (!glm_weighted_waic_loo(model, fp, Xm, y, off, kept_draws, kept_log_w, kept_ess))
+	if (!glm_weighted_waic_loo(model, evaluate, loglik, kept_draws, kept_log_w, kept_ess))
 	{
 		constexpr int S = 1000;
 		constexpr unsigned int SEED = 12345;
 		Eigen::LLT<Eigen::MatrixXd> chol(Sigma);
 		if (chol.info() == Eigen::Success)
 		{
-			std::vector<double> loglik((size_t) n * S);
+			loglik.resize((size_t) n * S);
 			std::mt19937 rng(SEED);
 			std::normal_distribution<double> std_normal(0.0, 1.0);
+			Eigen::MatrixXd zs(S, p);
 			for (int s = 0; s < S; s++)
-			{
-				Eigen::VectorXd zv(p);
-				for (intptr_t j = 0; j < p; j++) zv[j] = std_normal(rng);
-				const Eigen::VectorXd beta_s = beta_post + chol.matrixL() * zv;
-				ColVector<double> eta = Xm * beta_s;
-				if (off.size() == n) eta += off;
-				const ColVector<double> mu = fam.linkinv(eta);
-				for (intptr_t i = 0; i < n; i++) loglik[(size_t) i * S + s] = pointwise_loglik_at(ym[i], eta[i], mu[i], model);
-			}
-			compute_waic_from_loglik(model, loglik, n, S);
-			compute_loo_from_loglik(model, loglik, n, S);
+				for (intptr_t j = 0; j < p; j++) zs(s, j) = std_normal(rng);
+			Eigen::MatrixXd draws = zs * Eigen::MatrixXd(chol.matrixL()).transpose();
+			draws.rowwise() += beta_post.transpose();
+			Eigen::VectorXd lp;
+			evaluate(draws, lp, loglik.data(), S);
+			compute_waic_from_loglik(model, loglik, n, S, nullptr, stats_threads());
+			compute_loo_from_loglik(model, loglik, n, S, nullptr, stats_threads());
 		}
 	}
 

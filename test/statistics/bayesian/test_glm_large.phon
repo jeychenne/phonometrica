@@ -1,0 +1,73 @@
+# =====================================================================
+# test_glm_large.phon — binomial and Poisson models without random
+# effects on several thousand rows (2027-01-01).
+#
+# The number of weighted draws decreases with the size of the data. With
+# 2200 to 4000 rows, 1000 to 1500 draws were left: fewer than the
+# effective size below which a fit warns that the posterior is far from
+# normal, a warning that ordinary data had. Above 4000 rows, the normal
+# approximation took their place, also with rare events. There are now
+# at least 4000 draws up to 5000 rows (bayesian_adjust in bayesian.cpp).
+#
+#   pois_n3900   3900 counts: no warning
+#   bin_rare     12 successes in 5000 rows: the shape of the posterior
+#   bin_p30      1000 rows and 30 coefficients: a posterior close to normal,
+#                for which the low effective size of the draws, due to the
+#                number of coefficients, was taken for a distance from the
+#                normal distribution; the draws were then adapted to their own
+#                covariance, over and over, with fewer effective draws each time
+#
+# References: reference_glm_large.json, written with the data
+# (test/data/glm_large/) by gen_reference_glm_large.py: the posterior of
+# the two coefficients integrated on a grid; for bin_p30, importance
+# sampling with 1.2 million draws.
+#
+# Largest gaps measured over eight seeds: 0.05 SD for a bound of bin_rare,
+# 0.08 SD for a bound and 0.9 % for an SD of bin_p30, 0.15 for LOO-IC and
+# WAIC. Before the change: 0.23 SD and 2.9 % for bin_rare, 0.32 SD and 8.6 %
+# for bin_p30, and the warning for pois_n3900.
+# =====================================================================
+
+import stat_assert
+
+var GL_REF = load_reference(resolve_sibling("reference_glm_large.json"))["models"]
+var GL_SD_TOL = 0.015
+var GL_BOUND_TOL = 0.1
+var GL_LOO_TOL = 0.3
+
+function gl_check(name as String, terms as List)
+    var rf = GL_REF[name]
+    var p = Prior()
+    set_fixed(p, "Intercept", 0, rf["prior_sd"][1])
+    for j = 2 to len(rf["prior_sd"]) do
+        set_fixed(p, terms[j - 1], 0, rf["prior_sd"][j])
+    end
+    var m = fit(rf["formula"], load(resolve_data_path("glm_large/" & name & ".tsv")), rf["family"], p)
+    for j = 1 to len(m.coef_names) do
+        var label = name & ", " & m.coef_names[j]
+        var sd = rf["sd"][j]
+        check(label & ": mean", m.posterior_mean[j], rf["mean"][j], 0.0, GL_BOUND_TOL * sd)
+        check(label & ": SD", m.posterior_sd[j], sd, 0.0, GL_SD_TOL * sd)
+        check(label & ": lower bound", m.ci_lower[j], rf["lower"][j], 0.0, GL_BOUND_TOL * sd)
+        check(label & ": upper bound", m.ci_upper[j], rf["upper"][j], 0.0, GL_BOUND_TOL * sd)
+    end
+    if contains(rf, "loo_ic") then
+        check(name & ": LOO-IC", m.loo_ic, rf["loo_ic"], 0.0, GL_LOO_TOL)
+        check(name & ": WAIC", m.waic, rf["waic"], 0.0, GL_LOO_TOL)
+    end
+    if contains(m.warning, "far from normal") then
+        record_fail(name & ": unexpected warning '" & m.warning & "'")
+    else
+        record_pass()
+    end
+end
+
+start_section("BINOMIAL AND POISSON MODELS ON SEVERAL THOUSAND ROWS (EXACT REFERENCES)")
+gl_check("pois_n3900", ["x"])
+gl_check("bin_rare", ["x"])
+var gl_terms = []
+for j = 1 to 29 do
+    append(gl_terms, "x{j}")
+end
+gl_check("bin_p30", gl_terms)
+end_section()

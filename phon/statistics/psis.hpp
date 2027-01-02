@@ -33,7 +33,9 @@
 #include <limits>
 #include <numeric>
 #include <utility>
+#include <Eigen/Dense>
 #include <phon/statistics/model.hpp>
+#include <phon/statistics/parallel.hpp>
 
 namespace phonometrica::stats {
 
@@ -67,15 +69,14 @@ inline std::pair<double, double> gpdfit(const double *x, intptr_t M)
 
 	const intptr_t grid = 30 + (intptr_t) std::floor(std::sqrt((double) M));
 	std::vector<double> theta(grid), l_theta(grid);
+	const Eigen::Map<const Eigen::ArrayXd> xs(x, M);
 	double l_max = -inf;
 	for (intptr_t j = 0; j < grid; j++)
 	{
 		theta[j] = 1.0 / x_max + (1.0 - std::sqrt((double) grid / (j + 0.5))) / PRIOR / x_star;
 		// The profile log-likelihood at theta.
 		const double a = -theta[j];
-		double k = 0;
-		for (intptr_t i = 0; i < M; i++) k += std::log1p(a * x[i]);
-		k /= (double) M;
+		const double k = (a * xs).log1p().sum() / (double) M;
 		l_theta[j] = (double) M * (std::log(a / k) - k - 1.0);
 		if (std::isnan(l_theta[j])) return {inf, inf};
 		l_max = std::max(l_max, l_theta[j]);
@@ -91,9 +92,7 @@ inline std::pair<double, double> gpdfit(const double *x, intptr_t M)
 	}
 	theta_hat /= sum_w;
 
-	double k = 0;
-	for (intptr_t i = 0; i < M; i++) k += std::log1p(-theta_hat * x[i]);
-	k /= (double) M;
+	double k = (-theta_hat * xs).log1p().sum() / (double) M;
 	const double sigma = -k / theta_hat;
 	constexpr double PRIOR_N = 10, PRIOR_K = 0.5;
 	k = (k * (double) M + PRIOR_N * PRIOR_K) / ((double) M + PRIOR_N);
@@ -266,15 +265,38 @@ inline double psis_smooth_tail(std::vector<double> &lw, std::vector<intptr_t> &o
 	if (M < MIN_TAIL || S <= M) return pk;
 
 	// 2. The tail: the M largest, sorted, over the next largest.
-	std::iota(order.begin(), order.end(), (intptr_t) 0);
+	// Only the ratios above a bound are sorted: the bound comes from one
+	// ratio in S / 1024, and is such that about twice as many as needed are
+	// above it. If there are fewer than M + 1 (never seen), all are.
 	auto less = [&](intptr_t a, intptr_t b) { return lw[a] < lw[b]; };
-	std::nth_element(order.begin(), order.begin() + (S - M - 1), order.end(), less);
-	const double cutoff = std::exp(lw[order[S - M - 1]]);
-	std::sort(order.begin() + (S - M), order.end(), less);
-	const double lowest = lw[order[S - M]], highest = lw[order[S - 1]];
+	intptr_t N = 0;   // the candidates: order[0 .. N)
+	if (const intptr_t stride = S / 1024; stride >= 4)
+	{
+		double probe[1024];
+		for (intptr_t j = 0; j < 1024; j++) probe[j] = lw[j * stride + j % stride];
+		const intptr_t above = std::min<intptr_t>(1023, 2 * M / stride + 8);
+		std::nth_element(probe, probe + (1023 - above), probe + 1024);
+		const double bound = probe[1023 - above];
+		for (intptr_t s = 0; s < S; s++)
+		{
+			order[N] = s;
+			N += lw[s] >= bound;
+		}
+		if (N == S) N = 0;
+	}
+	if (N <= M)
+	{
+		std::iota(order.begin(), order.end(), (intptr_t) 0);
+		N = S;
+	}
+	std::nth_element(order.begin(), order.begin() + (N - M - 1), order.begin() + N, less);
+	const double cutoff = std::exp(lw[order[N - M - 1]]);
+	const intptr_t *tail = order.data() + (N - M);
+	std::sort(order.begin() + (N - M), order.begin() + N, less);
+	const double lowest = lw[tail[0]], highest = lw[tail[M - 1]];
 	if (std::abs(highest - lowest) >= std::numeric_limits<double>::epsilon() / 100)
 	{
-		for (intptr_t j = 0; j < M; j++) exc[j] = std::exp(lw[order[S - M + j]]) - cutoff;
+		for (intptr_t j = 0; j < M; j++) exc[j] = std::exp(lw[tail[j]]) - cutoff;
 		auto [k, sigma] = gpdfit(exc.data(), M);
 		// 3. Smoothed, truncated at the largest raw ratio (0 on this scale).
 		if (std::isfinite(k) && sigma > 0)
@@ -283,7 +305,7 @@ inline double psis_smooth_tail(std::vector<double> &lw, std::vector<intptr_t> &o
 			for (intptr_t j = 0; j < M; j++)
 			{
 				const double p = ((double) j + 0.5) / (double) M;
-				lw[order[S - M + j]] = std::min(std::log(gpd_quantile(p, k, sigma) + cutoff), 0.0);
+				lw[tail[j]] = std::min(std::log(gpd_quantile(p, k, sigma) + cutoff), 0.0);
 			}
 		}
 	}
@@ -355,7 +377,7 @@ inline void set_loo_totals(Model &model)
 }
 
 inline void compute_loo_from_loglik(Model &model, const std::vector<double> &loglik_matrix,
-                                     intptr_t n, intptr_t S, const double *log_weight = nullptr)
+                                     intptr_t n, intptr_t S, const double *log_weight = nullptr, int threads = 1)
 {
 	const double inf = std::numeric_limits<double>::infinity();
 	const intptr_t M = psis_tail_length(S);
@@ -364,22 +386,35 @@ inline void compute_loo_from_loglik(Model &model, const std::vector<double> &log
 	std::vector<double> elpd_loo(n);
 	std::vector<double> pk(n);
 
-	// Scratch buffers (reused across observations).
-	std::vector<double> lw(S), exc(M);
-	std::vector<intptr_t> order(S);
+	// Scratch buffers (one set per thread, reused across observations).
+	struct Scratch
+	{
+		std::vector<double> lw, exc;
+		std::vector<intptr_t> order;
+	};
+	std::vector<Scratch> scratch((size_t) for_each_index_lanes(threads, n));
+	for (auto &b : scratch)
+	{
+		b.lw.resize((size_t) S);
+		b.exc.resize((size_t) M);
+		b.order.resize((size_t) S);
+	}
 
 	// The draws of each batch, two by two (antithetic draws follow each other).
 	LooBatches batches;
 	constexpr intptr_t B = LooBatches::COUNT;
 	double batch_w[B] = {};
+	Eigen::ArrayXXd batch_r(2 * B, n);   // the ratios of each observation, summed by batch (two halves)
+	batch_r.setZero();
 	{
 		double top = log_weight ? -inf : 0.0;
 		for (intptr_t s = 0; log_weight && s < S; s++) top = std::max(top, log_weight[s]);
 		for (intptr_t s = 0; s < S; s++) batch_w[(s / 2) % B] += log_weight ? std::exp(log_weight[s] - top) : 1.0;
 	}
 
-	for (intptr_t i = 0; i < n; i++)
-	{
+	for_each_index_on(threads, n, [&](int lane, intptr_t i) {
+		std::vector<double> &lw = scratch[(size_t) lane].lw, &exc = scratch[(size_t) lane].exc;
+		std::vector<intptr_t> &order = scratch[(size_t) lane].order;
 		const double *row = loglik_matrix.data() + i * S;
 
 		// 1. Log ratios, relative to the largest.
@@ -398,7 +433,7 @@ inline void compute_loo_from_loglik(Model &model, const std::vector<double> &log
 		if (impossible || !std::isfinite(max_lr))
 		{
 			elpd_loo[i] = -inf;
-			continue;
+			return;
 		}
 		for (intptr_t s = 0; s < S; s++) lw[s] -= max_lr;
 
@@ -412,16 +447,22 @@ inline void compute_loo_from_loglik(Model &model, const std::vector<double> &log
 			max_lw = std::max(max_lw, lw[s]);
 			max_v = std::max(max_v, lw[s] + row[s]);
 		}
-		double sum_w = 0, sum_v = 0, batch_r[B] = {};
-		for (intptr_t s = 0; s < S; s++)
+		double sum_v = 0;
+		auto sums = batch_r.col(i);   // draws s, s + 2B, s + 4B... go to the same batch
+		for (intptr_t s = 0; s < S; s += 2 * B)
 		{
-			const double r = std::exp(lw[s] - max_lw);
-			sum_w += r;
-			batch_r[(s / 2) % B] += r;
-			sum_v += std::exp(lw[s] + row[s] - max_v);
+			const intptr_t K = std::min(2 * B, S - s);
+			const Eigen::Map<const Eigen::ArrayXd> l(lw.data() + s, K), r(row + s, K);
+			sums.head(K) += (l - max_lw).exp();
+			sum_v += (l + r - max_v).exp().sum();
 		}
-		batches.add(batch_r, batch_w);
-		elpd_loo[i] = (max_v + std::log(sum_v)) - (max_lw + std::log(sum_w));
+		elpd_loo[i] = (max_v + std::log(sum_v)) - (max_lw + std::log(sums.sum()));
+	});
+	for (intptr_t i = 0; i < n; i++)
+	{
+		double r[B];
+		for (intptr_t b = 0; b < B; b++) r[b] = batch_r(2 * b, i) + batch_r(2 * b + 1, i);
+		batches.add(r, batch_w);   // without effect for an observation whose sums are 0
 	}
 
 	// Store per-observation values, then the totals.

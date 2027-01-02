@@ -526,8 +526,8 @@ contribute more than 0.4 to :math:`p_{\text{WAIC}}`; their number is displayed.
   ratio of the posterior density to the density of the *t* (Magnusson, Andersen, Jonasson & Vehtari, 2019). As a result, they represent
   the posterior itself and not its normal approximation, whose LOO-IC is too low if an outcome is rare (by 3 with one success in ten
   observations). If the Pareto :math:`k` of an observation is too high, as for the only success of a level, the posterior without this
-  observation is sampled in turn (for 20 observations at most). The priors remain those of the model. In large data sets (several
-  thousand observations), 1000 draws from the normal approximation are used instead: a low :math:`k` then says nothing about a level
+  observation is sampled in turn (for 20 observations at most). The priors remain those of the model. In large data sets (more
+  than 5,000 observations), 1000 draws from the normal approximation are used instead: a low :math:`k` then says nothing about a level
   that contains very few successes or events.
 
   The standard deviations and the credible intervals of the coefficients of these models also come from the weighted draws. A sample of

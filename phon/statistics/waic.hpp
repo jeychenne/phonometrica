@@ -30,7 +30,9 @@
 #include <limits>
 #include <vector>
 #include <algorithm>
+#include <Eigen/Dense>
 #include <phon/statistics/model.hpp>
+#include <phon/statistics/parallel.hpp>
 #include <phon/statistics/log_gamma.hpp>
 #include <phon/statistics/family.hpp>
 #include <phon/statistics/student_bounds.hpp>
@@ -171,7 +173,7 @@ inline double pointwise_loglik_at(double y, double eta, double mu, const String 
 // (S - 1)/S for equal weights.
 
 inline void compute_waic_from_loglik(Model &model, const std::vector<double> &loglik_matrix,
-                                     intptr_t n, intptr_t S, const double *log_weight = nullptr)
+                                     intptr_t n, intptr_t S, const double *log_weight = nullptr, int threads = 1)
 {
 	// Per-observation lppd and p_waic components.
 	std::vector<double> lppd_i(n);
@@ -193,32 +195,30 @@ inline void compute_waic_from_loglik(Model &model, const std::vector<double> &lo
 		}
 	}
 
-	for (intptr_t i = 0; i < n; i++)
-	{
+	for_each_index(threads, n, [&](intptr_t i) {
 		const double *row = loglik_matrix.data() + i * S;
 
 		if (log_weight)
 		{
+			// By blocks of draws that fit in the cache, with the vectorized exp. A draw without weight may have a
+			// log-likelihood of -infinity: it is left out (a product with 0 would not be a number).
+			constexpr intptr_t BLOCK = 512;
+			using Block = Eigen::Array<double, Eigen::Dynamic, 1, Eigen::ColMajor, BLOCK, 1>;
 			double max_ll = -1e300;
-			for (intptr_t s = 0; s < S; s++)
-				if (w[(size_t) s] > 0) max_ll = std::max(max_ll, row[s]);
-			double sum_exp = 0, mean_ll = 0;
-			for (intptr_t s = 0; s < S; s++)
+			for (intptr_t s = 0; s < S; s++) max_ll = std::max(max_ll, w[(size_t) s] > 0 ? row[s] : -1e300);
+			double sum_exp = 0, mean = 0, square = 0;   // of row[s] - max_ll
+			for (intptr_t s = 0; s < S; s += BLOCK)
 			{
-				if (!(w[(size_t) s] > 0)) continue;
-				sum_exp += w[(size_t) s] * std::exp(row[s] - max_ll);
-				mean_ll += w[(size_t) s] * row[s];
+				const intptr_t B = std::min(BLOCK, S - s);
+				const Eigen::Map<const Eigen::ArrayXd> ws(w.data() + s, B), ll(row + s, B);
+				const Block d = (ws > 0).select(ll - max_ll, 0.0);
+				sum_exp += (ws * d.exp()).sum();
+				mean += (ws * d).sum();
+				square += (ws * d * d).sum();
 			}
 			lppd_i[i] = max_ll + std::log(sum_exp);
-			double var_ll = 0;
-			for (intptr_t s = 0; s < S; s++)
-			{
-				if (!(w[(size_t) s] > 0)) continue;
-				const double d = row[s] - mean_ll;
-				var_ll += w[(size_t) s] * d * d;
-			}
-			pwaic_i[i] = var_ll / std::max(1.0 - w_sq, 1e-300);
-			continue;
+			pwaic_i[i] = std::max(square - mean * mean, 0.0) / std::max(1.0 - w_sq, 1e-300);
+			return;
 		}
 
 		// lppd_i = log( (1/S) sum_s exp(loglik_is) )
@@ -248,7 +248,7 @@ inline void compute_waic_from_loglik(Model &model, const std::vector<double> &lo
 		var_ll /= (S - 1);  // sample variance
 
 		pwaic_i[i] = var_ll;
-	}
+	});
 
 	// Aggregate.
 	double total_lppd = 0;

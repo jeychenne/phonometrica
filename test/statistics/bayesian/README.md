@@ -31,7 +31,7 @@ bayesian/
   where they exist: `test_fixed_posterior`, `test_stress_audit` (separated data
   of an external audit, `../frequentist/gen_reference_stress_audit.py`), `test_mixed_posterior`,
   `test_integration_rule`, `test_few_levels`, `test_log_marginal`, `test_loo_sparse`,
-  `test_loo_mixed`, `test_raw_priors`, `test_posthoc_mixture`, and `test_inla_gitbook`
+  `test_glm_large`, `test_loo_mixed`, `test_raw_priors`, `test_posthoc_mixture`, and `test_inla_gitbook`
   (thirty models from another book on R-INLA, Gómez-Rubio 2020; two of them are
   compared with Stan. The data and their licences are in
   `../../data/inla_gitbook/README.md`).

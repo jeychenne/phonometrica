@@ -230,12 +230,15 @@ inline DrawSummary control_variate_summary(const Eigen::Ref<const Eigen::VectorX
                                            const std::vector<double> &ref_q, double ref_cdf0)
 {
 	const intptr_t T = x.size();
+	// The draws in ascending order, with their number: sorted once for the two sets of weights.
+	std::vector<std::pair<double, intptr_t>> sorted((size_t) T);
+	for (intptr_t t = 0; t < T; t++) sorted[(size_t) t] = {x[t], t};
+	std::sort(sorted.begin(), sorted.end());
 	auto summarise = [&](const Eigen::VectorXd &w, std::vector<double> &q, double &cdf0) {
 		std::vector<std::pair<double, double>> xs((size_t) T);
 		double total = 0;
 		for (intptr_t t = 0; t < T; t++) total += w[t];
-		for (intptr_t t = 0; t < T; t++) xs[(size_t) t] = {x[t], w[t] / total};
-		std::sort(xs.begin(), xs.end());
+		for (size_t t = 0; t < (size_t) T; t++) xs[t] = {sorted[t].first, w[sorted[t].second] / total};
 		q.resize(probs.size());
 		for (size_t a = 0; a < probs.size(); a++) q[a] = weighted_quantile(xs, probs[a]);
 		cdf0 = 0;
