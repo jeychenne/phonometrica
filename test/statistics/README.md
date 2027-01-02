@@ -15,10 +15,12 @@ directly.
 
 ## Subdirectories
 
-- `lib/assert.phon` — shared assertion harness used by every
-  `test_<family>.phon`. Returns a `Module` with helpers (`check`,
-  `check_fit`, `start_section`, `end_section`, `report`) and
-  pass/fail counters that accumulate across imports.
+- `lib/stat_assert.phon` — shared assertion harness used by every
+  `test_<family>.phon`: helpers (`check`, `check_fit`, `start_section`,
+  `end_section`, `report`) and counters that accumulate across imports.
+  `lib/bayes_assert.phon` adds the accuracy rules of the Bayesian suite.
+
+- `summarize_checks.py` — summary of the log of a run (see below).
 
 - `frequentist/` — `lm` / `glmmTMB` references, six families
   (gaussian, binomial, poisson, negbin, beta, student) plus a
@@ -43,6 +45,60 @@ it from phon means:
 
 The cost is that references must be regenerated whenever R, the
 reference packages, or the `_helpers.R` formatter changes.
+
+## Target and guard
+
+Every numerical comparison has a target, the accuracy expected from the
+engine, and a guard, the limit beyond which the run fails. They are equal
+for most checks, and three outcomes are counted:
+
+| Error | Outcome |
+|---|---|
+| within the target | passed |
+| beyond the target, within the guard | known gap |
+| beyond the guard | failed |
+
+A run ends with the list of the known gaps and the tally:
+
+```
+ Results: N passed, G known gaps, F failed
+```
+
+The exit status depends on the failures alone, so that the suite still
+detects regressions, but a known gap is never counted as a pass.
+
+- **Recording a gap.** Give the check a guard of its own, for one summary of
+  one model, with the measured error and the date in a comment. Never move
+  the target. If the reference is at fault, or is itself uncertain, say so
+  in the note of the check (`note`), which is shown in the list.
+- **Closing a gap.** A check that has a guard wider than its target and meets
+  the target is listed under "Closed gaps": remove its guard.
+- **Seeds.** Some results are averages over sampled points, and another seed
+  (`PHON_HYPER_SEED`) gives slightly different ones. A guard that covers this
+  variation, and not a gap measured with the seed of the engine, is given with
+  `spread = true`. Such a check is an ordinary pass within its target, and a
+  known gap beyond it.
+- **Tighter guards.** A guard can be tighter than the target, for instance
+  where an exact reference is matched to 0.02 posterior SD. It fails earlier
+  and cannot hide anything.
+
+## Log of the checks
+
+A run writes one line per check if the current directory has an empty file
+named `checks.tsv` (a file with content is left as it is):
+
+```
+: > checks.tsv
+phon_stats -I test/statistics/lib test/statistics/bayesian/run_all.phon
+python3 test/statistics/summarize_checks.py checks.tsv
+```
+
+It works in the same way for one test file. The columns are `test`, `label`,
+`kind`, `actual`, `expected`, `error`, `scale`, `target`, `guard` and
+`outcome` (`pass`, `gap`, `closed` or `fail`); `scale` is the posterior SD of
+the reference where the rule uses one, and 0 otherwise. The summary gives the
+distribution of the errors relative to the targets, the errors in posterior
+SDs, the checks close to their target, and the known gaps.
 
 ## Naming conventions used by both sides
 

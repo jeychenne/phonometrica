@@ -36,6 +36,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var LM_REF = load_reference(resolve_sibling("reference_log_marginal.json"))["models"]
 
@@ -44,11 +45,7 @@ function lm_data(name as String)
 end
 
 function lm_true(label as String, ok as Boolean)
-    if ok then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, ok)
 end
 
 # The priors of the references: N(0, 10) on every coefficient, PC(2, 0.05)
@@ -81,23 +78,23 @@ for tag in ["ri_j5", "ri_j8_small", "ri_j20"] do
     var m = fit("y ~ x + (1|g)", dd, "gaussian", pr1)
     var m0 = fit("y ~ x", dd, "gaussian", pr1)
     ri_models[tag] = m
-    check(tag & ": log marginal likelihood", m.log_marginal, rf["log_marginal"], 0, EXACT_TOL_2)
-    check(tag & ": without (1|g)", m0.log_marginal, rf["log_marginal_without"], 0, 1e-4)
+    check_log_marginal(tag & ": log marginal likelihood", m.log_marginal, rf["log_marginal"], guard = EXACT_TOL_2)
+    check_log_marginal(tag & ": without (1|g)", m0.log_marginal, rf["log_marginal_without"], guard = 1e-4)
     check(tag & ": log BF for (1|g)", m.log_marginal - m0.log_marginal, rf["log_marginal"] - rf["log_marginal_without"], 0, EXACT_TOL_2)
     check(tag & ": no Monte Carlo error with two hyperparameters", m.log_marginal_se, 0, 0, 0)
 end
 
 var cr_data = lm_data("crossed")
 var cr = fit("y ~ x + (1|g) + (1|item)", cr_data, "gaussian", pr1)
-check("crossed: log marginal likelihood", cr.log_marginal, LM_REF["crossed"]["log_marginal"], 0, EXACT_TOL_3)
+check_log_marginal("crossed: log marginal likelihood", cr.log_marginal, LM_REF["crossed"]["log_marginal"], guard = EXACT_TOL_3)
 
 var sl_data = lm_data("slope")
 var unc = fit("y ~ x + (1|g) + (0 + x|g)", sl_data, "gaussian", pr1)
-check("uncorrelated slope: log marginal likelihood", unc.log_marginal, LM_REF["slope_uncorrelated"]["log_marginal"], 0, EXACT_TOL_3)
+check_log_marginal("uncorrelated slope: log marginal likelihood", unc.log_marginal, LM_REF["slope_uncorrelated"]["log_marginal"], guard = EXACT_TOL_3)
 for eta in [1, 2, 4] do
     var rf = LM_REF["slope_lkj" & to_string(eta)]
     var cor = fit("y ~ x + (1 + x|g)", sl_data, "gaussian", lm_prior(eta))
-    check("correlated slope, LKJ(" & to_string(eta) & "): log marginal likelihood", cor.log_marginal, rf["log_marginal"], 0, EXACT_TOL_3)
+    check_log_marginal("correlated slope, LKJ(" & to_string(eta) & "): log marginal likelihood", cor.log_marginal, rf["log_marginal"], guard = EXACT_TOL_3)
     # Two sampled integrals: within three times their combined stated
     # error, at least EXACT_TOL_3 (fix batch 26: with the integral's second
     # stage, measured +0.011 and -0.041 for the two terms of LKJ(1), SEs
@@ -118,7 +115,7 @@ end
 # seed 20270107, columns y, x, g of sl5.tsv). Measured with the engine's
 # seed: -0.021, SE 0.025 (before: -0.062, SE 0.024).
 var ridge = fit("y ~ x + (1 + x|g)", lm_data("slope_ridge"), "gaussian", lm_prior(1))
-check("correlated slope along a ridge, LKJ(1): log marginal likelihood", ridge.log_marginal, -96.58380, 0, 0.05)
+check_log_marginal("correlated slope along a ridge, LKJ(1): log marginal likelihood", ridge.log_marginal, -96.58380, guard = 0.05)
 lm_true("correlated slope along a ridge, LKJ(1): within twice the stated Monte Carlo error (" & to_string(ridge.log_marginal + 96.58380) & ", SE " & to_string(ridge.log_marginal_se) & ")",
         abs(ridge.log_marginal + 96.58380) <= 2 * ridge.log_marginal_se and ridge.log_marginal_se < 0.1)
 end_section()
@@ -131,7 +128,7 @@ start_section("BAYESIAN LOG MARGINAL LIKELIHOOD: (1|g) AND s(g, bs=re)")
 # (256 points). Measured: within 0.002 of the exact value.
 for tag in ["ri_j5", "ri_j20"] do
     var gam = fit("y ~ x + s(g, bs=re)", lm_data(tag), "gaussian", pr1)
-    check(tag & ": s(g, bs=re) against the exact value", gam.log_marginal, LM_REF[tag]["log_marginal"], 0, 0.02)
+    check_log_marginal(tag & ": s(g, bs=re) against the exact value", gam.log_marginal, LM_REF[tag]["log_marginal"], guard = 0.02)
     check(tag & ": (1|g) against s(g, bs=re)", ri_models[tag].log_marginal, gam.log_marginal, 0, 0.02)
     # Sampled: an error, small, or unknown when the Pareto k of the ratios
     # is above loo's threshold (here, with 256 points, 0.59).
@@ -179,7 +176,7 @@ set_beta_phi(pr_nr, 2, 0.1)
 set_student_nu(pr_nr, "gamma", 2, 0.1)
 for f in ["negbin", "beta", "student"] do
     var m = fit("y ~ x", lm_data("nore_" & f), f, pr_nr)
-    check(f & " without random effects: log marginal likelihood", m.log_marginal, LM_REF["nore_" & f]["log_marginal"], 0, 0.05)
+    check_log_marginal(f & " without random effects: log marginal likelihood", m.log_marginal, LM_REF["nore_" & f]["log_marginal"], guard = 0.05)
 end
 end_section()
 
@@ -211,11 +208,11 @@ for f in ["binary", "poisson"] do
     var rf = LM_REF[f & "_ri"]
     var gam = fit("y ~ x + s(g, bs=re)", dd, fam, pr_gl)
     var mixed = fit("y ~ x + (1|g)", dd, fam, pr_gl)
-    check(f & ", s(g, bs=re): log marginal likelihood", gam.log_marginal, rf["log_marginal"], 0, 0.05)
-    check(f & ", (1|g): log marginal likelihood", mixed.log_marginal, rf["log_marginal"], 0, 0.02)
+    check_log_marginal(f & ", s(g, bs=re): log marginal likelihood", gam.log_marginal, rf["log_marginal"], guard = 0.05)
+    check_log_marginal(f & ", (1|g): log marginal likelihood", mixed.log_marginal, rf["log_marginal"], guard = 0.02)
     check(f & ", (1|g) against s(g, bs=re)", mixed.log_marginal, gam.log_marginal, 0, 0.05)
-    check(f & ", (1|g): WAIC", mixed.waic, rf["waic"], 0, WAIC_TOL)
-    check(f & ", (1|g): LOO-IC", mixed.loo_ic, rf["loo_ic"], 0, WAIC_TOL)
+    check_criterion(f & ", (1|g): WAIC", mixed, "waic", rf["waic"], null, guard = WAIC_TOL)
+    check_criterion(f & ", (1|g): LOO-IC", mixed, "loo", rf["loo_ic"], null, guard = WAIC_TOL)
     lm_true(f & ", (1|g): one Pareto k per observation, none above the threshold", len(mixed.pareto_k) == mixed.nobs and max(mixed.pareto_k) <= mixed.pareto_k_threshold)
 end
 end_section()

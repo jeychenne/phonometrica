@@ -16,6 +16,8 @@ cmake-build-debug-visual-studio
 cmake-build-release-visual-studio
 # Export to R self-test output (test/statistics/export_r/run_export_r.sh)
 test/statistics/export_r/out/
+# Log of the checks of a validation suite (test/statistics/README.md)
+/checks.tsv
 
 # The website, built by website/build.py
 website/_site/

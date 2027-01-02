@@ -177,7 +177,7 @@ jobs:
           bin/phon_stats -I test/statistics/lib "$SCRIPT" 2>&1 | tee "$log" || status=$?
           results="$(grep 'Results:' "$log" | tail -n 1 || true)"
           echo "- $SUITE: ${results:-no result line} (exit status $status)" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$status" -ne 0 ] || ! grep -qE 'Results: [1-9][0-9]* passed, 0 failed' <<< "$results"; then
+          if [ "$status" -ne 0 ] || ! grep -qE 'Results: [1-9][0-9]* passed, [0-9]+ known gaps, 0 failed' <<< "$results"; then
             .github/scripts/annotate-failures.sh suite "$log"
             exit 1
           fi

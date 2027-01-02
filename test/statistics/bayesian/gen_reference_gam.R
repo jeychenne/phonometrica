@@ -285,7 +285,8 @@ gam_reference <- function(id, formula_str, mgcv_formula, data, family) {
          converged = (rhat < 1.05) && (divergent <= 0.001 * ndraw), divergent = divergent, max_rhat = rhat,
          fit = list(nobs = n, waic = w$estimates["waic", "Estimate"], p_waic = w$estimates["p_waic", "Estimate"],
                     se_waic = w$estimates["waic", "SE"], loo_ic = l$estimates["looic", "Estimate"],
-                    p_loo = l$estimates["p_loo", "Estimate"], se_loo = l$estimates["looic", "SE"]),
+                    p_loo = l$estimates["p_loo", "Estimate"], se_loo = l$estimates["looic", "SE"],
+                    loo_ic_mcse = 2 * sqrt(sum(l$pointwise[, "mcse_elpd_loo"]^2, na.rm = TRUE))),
          fixef = fixef, hyper = hyper,
          beta = list(post_mean = I(colMeans(beta)), post_sd = I(apply(beta, 2, sd))))
 }

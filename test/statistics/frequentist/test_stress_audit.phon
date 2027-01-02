@@ -39,11 +39,7 @@ function sa_data(name as String)
 end
 
 function sa_true(label as String, ok as Boolean, detail as String)
-    if ok then
-        record_pass()
-    else
-        record_fail(label & ": " & detail)
-    end
+    record_condition(label, ok, detail = detail)
 end
 
 start_section("STRESS-TEST AUDIT OF 2026-12-31: OFFLINE CHECKS")

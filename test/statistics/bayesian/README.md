@@ -31,7 +31,7 @@ bayesian/
   where they exist: `test_fixed_posterior`, `test_stress_audit` (separated data
   of an external audit, `../frequentist/gen_reference_stress_audit.py`), `test_mixed_posterior`,
   `test_integration_rule`, `test_few_levels`, `test_log_marginal`, `test_loo_sparse`,
-  `test_glm_large`, `test_loo_mixed`, `test_raw_priors`, `test_posthoc_mixture`, and `test_inla_gitbook`
+  `test_glm_large`, `test_glm_cells`, `test_loo_mixed`, `test_raw_priors`, `test_posthoc_mixture`, and `test_inla_gitbook`
   (thirty models from another book on R-INLA, Gómez-Rubio 2020; two of them are
   compared with Stan. The data and their licences are in
   `../../data/inla_gitbook/README.md`). `test_gaussian_loo` compares LOO-IC with
@@ -47,8 +47,9 @@ variables (`test_mixed_units`, `test_student_gam_units`), the warnings of
 large models (`test_bayesian_range`), the supported responses
 (`test_response_support`), the fitted values, R² and
 log-likelihood (`test_fitted_values`), the coding of factors by sum contrasts
-(`test_sum_contrasts_bayes`) and the storage of saved models
-(`test_posterior_storage`).
+(`test_sum_contrasts_bayes`), the storage of saved models
+(`test_posterior_storage`) and the results of equivalent fits
+(`test_invariance`, see below).
 
 Run the suite from the repository root (about 15 minutes on one core):
 
@@ -93,18 +94,60 @@ the medians of 4 Monte Carlo standard errors, measured with Stan on the same
 models. The comparison with Stan in `../export_r/` applies the same rule with
 the stored errors.
 
-A few hyperparameters lie outside this rule: ν, σ and the SDs of some random
-effects in three Student t models (`test_student`), and the SD of one random
-effect in two models of `test_real_schwa` and in one model of
-`test_negbin_owls` and of `test_highdim`. Each has a limit of its own for the summary concerned
-(`tol["hyper[<name>]_mean_k"]`), with the measured gap and its date, so that
-the gap cannot grow unnoticed. No model is widened as a whole.
+These values are targets. A difference beyond the target of a check and
+within its guard is a known gap, which the run lists at the end, apart from
+the passes and the failures (see "Target and guard" in `../README.md`).
 
-`test_gam` also checks every coefficient and hyperparameter with its own
-rule (`gam_tolerance()`). The tests of `inla/` follow the rule above, with
-the error of their own references in place of the Monte Carlo error
-(`inla_tolerance()`, `exact_tolerance()`). The other
-tests state their tolerances where they apply them.
+**LOO-IC and WAIC** (`ic_target()`): the difference allowed is 1, plus 4 Monte
+Carlo standard errors, those of the engine (`mcse_loo`) and of the reference
+combined, and 4 at most. The sampling error of the criterion across the
+observations (`se_loo`) has no part in it: it was the limit until 2027-01-02,
+145 units for one model, where an error of 14 would have passed. The maximum
+of 4 is there because the engine can overstate its own Monte Carlo error by
+far. The references written by `_helpers.R` store theirs (`loo_ic_mcse`) from
+their next regeneration on.
+
+**Log marginal likelihood**: 0.1, i.e. 10 % of a Bayes factor.
+
+The general values are in one place each: `default_tolerance()`, `IC_TARGET`,
+`IC_MC_MULT`, `IC_TARGET_MOST` and `LOG_MARGINAL_TARGET`, in
+`../lib/bayes_assert.phon`.
+
+## Known gaps
+
+The list printed by the run is the reference. On 2027-01-02, the main groups
+are:
+
+- **Student t models with random effects** (`test_student`): ν, σ and the SD
+  of a random slope, up to 1.1 posterior SD for a bound, and LOO-IC 5 to 7 units
+  too high in two models.
+- **Random slopes of binary responses** (`test_invariance`): the mean of the
+  SD of the speakers is too low with two effects per speaker and few rows, by
+  0.13 to 1.3 posterior SD, and by about 0.1 with three.
+- **`s(g, bs=re)` on sparse binary data** (`test_invariance`): the SD of the
+  speakers 7 and 12 % too low, without a warning.
+- **Number of rows** (`test_size_switches`): where the weighted draws stop, at
+  16,000 and 64,000 rows, WAIC moves by 1 to 6 units and LOO-IC by up to 2. The
+  Monte Carlo error that the engine reports for LOO-IC is overstated by far.
+- **Separated data under very wide priors** (`test_fixed_posterior`), and
+  **too few weighted draws** (`test_gam_correction`), a case with a warning.
+- **References that are not exact**: R-INLA fits other smooths
+  (`inla/test_gam`), and the bounds of two SDs in `test_integration_rule` are
+  read on a coarse grid.
+
+A guard of a posterior summary is written as `tol["hyper[<name>]_mean_k"]`,
+with the measured gap and its date. No model is widened as a whole.
+
+## Invariance
+
+`test_invariance` compares fits whose results cannot differ: the same data
+in another order or with other names of the levels, the same model in two
+syntaxes, and models with a random slope on a predictor so small that it
+has no effect, which change the number of hyperparameters or of effects per
+level, and hence the method of integration. These tests need no reference,
+and their limits are the Monte Carlo errors of the fits.
+`test_size_switches` does the same for the number of rows. It takes about four
+minutes and is not in `run_all.phon`.
 
 ## Regenerating the references
 

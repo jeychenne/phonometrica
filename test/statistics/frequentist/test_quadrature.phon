@@ -68,11 +68,7 @@ function q_data(name as String)
 end
 
 function q_true(label as String, ok as Boolean, detail as String)
-    if ok then
-        record_pass()
-    else
-        record_fail(label & ": " & detail)
-    end
+    record_condition(label, ok, detail = detail)
 end
 
 function q_refused(label as String, formula as String, data as Object, family as String, options as Object, reason as String)

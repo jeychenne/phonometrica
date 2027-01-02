@@ -30,6 +30,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var LM_MIXED_REF = load_reference(resolve_sibling("reference_loo_mixed.json"))["models"]
 var LM_MIXED_TOL = 0.5
@@ -67,8 +68,8 @@ function loo_mixed_check(name as String, as_gam as Boolean)
         tag = name & ", s(g, bs=re)"
     end
     var m = fit(formula, load(resolve_data_path("loo_mixed/" & name & ".tsv")), rf["family"], loo_mixed_prior())
-    check(tag & ": LOO-IC", m.loo_ic, rf["loo_ic"], 0, LM_MIXED_TOL)
-    check(tag & ": WAIC", m.waic, rf["waic"], 0, LM_MIXED_TOL)
+    check_criterion(tag & ": LOO-IC", m, "loo", rf["loo_ic"], rf["loo_ic_mcse"], guard = LM_MIXED_TOL)
+    check_criterion(tag & ": WAIC", m, "waic", rf["waic"], rf["waic_mcse"], guard = LM_MIXED_TOL)
     check(tag & ": Pareto k above the threshold", loo_mixed_above(m), 0, 0, 0)
 end
 
@@ -88,6 +89,6 @@ replace(out_formula, "(1 | g)", "s(g, bs=re)")
 var out_gam = fit(out_formula, out_data, "poisson", loo_mixed_prior())
 check("an outlier: reported by the Pareto k", loo_mixed_above(out_mixed), 1, 0, 0)
 check("an outlier, s(g, bs=re): reported by the Pareto k", loo_mixed_above(out_gam), 1, 0, 0)
-check("an outlier: WAIC", out_mixed.waic, out_ref["waic"], 0, 2)
-check("an outlier, s(g, bs=re): WAIC", out_gam.waic, out_ref["waic"], 0, 2)
+check_criterion("an outlier: WAIC", out_mixed, "waic", out_ref["waic"], out_ref["waic_mcse"], guard = 2)
+check_criterion("an outlier, s(g, bs=re): WAIC", out_gam, "waic", out_ref["waic"], out_ref["waic_mcse"], guard = 2)
 end_section()

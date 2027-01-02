@@ -26,6 +26,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var LC_REF = load_reference(resolve_sibling("reference_large_covariance.json"))["models"]
 
@@ -39,29 +40,31 @@ function large_covariance_prior()
     return p
 end
 
-# The tolerances cover the error of both programs: that of a mean is 0.02 posterior SD in Stan for an effective size of 2,500,
+# The rule of the suite (default_tolerance()), with tighter limits for the means and the SDs. The guard of a bound, 0.35, is wider than
+# its target: it covers the error of both programs, which for a mean is 0.02 posterior SD in Stan for an effective size of 2,500,
 # and 3 times that for the bounds of an interval.
 function large_covariance_check(name as String)
     var rf = LC_REF[name]
     var m = fit(rf["formula"], load(resolve_data_path("large_covariance/" & name & ".tsv")), rf["family"], large_covariance_prior())
+    var rule = default_tolerance()
     for i, h in m.hyper_names do
         var post = rf["hyper"][h]
-        check(name & ": mean of " & h & ", in posterior SDs", (m.hyper_posterior_mean[i] - post[1]) / post[2], 0, 0, 0.12)
-        check(name & ": SD of " & h & ", relative error", m.hyper_posterior_sd[i] / post[2] - 1, 0, 0, 0.1)
-        check(name & ": lower bound of " & h & ", in posterior SDs", (m.hyper_ci_lower[i] - post[3]) / post[2], 0, 0, 0.35)
-        check(name & ": upper bound of " & h & ", in posterior SDs", (m.hyper_ci_upper[i] - post[4]) / post[2], 0, 0, 0.35)
+        check_posterior(name & ": mean of " & h, "mean", m.hyper_posterior_mean[i], post[1], post[2], rule, guard = 0.12)
+        check_posterior(name & ": SD of " & h, "sd", m.hyper_posterior_sd[i], post[2], post[2], rule, guard = 0.1)
+        check_posterior(name & ": lower bound of " & h, "lower", m.hyper_ci_lower[i], post[3], post[2], rule, guard = 0.35, spread = true)
+        check_posterior(name & ": upper bound of " & h, "upper", m.hyper_ci_upper[i], post[4], post[2], rule, guard = 0.35, spread = true)
     end
     for i, b in m.coef_names do
         var post = rf["coef"][b]
-        check(name & ": mean of " & b & ", in posterior SDs", (m.posterior_mean[i] - post[1]) / post[2], 0, 0, 0.08)
-        check(name & ": SD of " & b & ", relative error", m.posterior_sd[i] / post[2] - 1, 0, 0, 0.08)
+        check_posterior(name & ": mean of " & b, "mean", m.posterior_mean[i], post[1], post[2], rule, guard = 0.08)
+        check_posterior(name & ": SD of " & b, "sd", m.posterior_sd[i], post[2], post[2], rule, guard = 0.08)
     end
-    check(name & ": LOO-IC", m.loo_ic, rf["loo_ic"], 0, 1.5)
-    check(name & ": WAIC", m.waic, rf["waic"], 0, 1.5)
+    check_criterion(name & ": LOO-IC", m, "loo", rf["loo_ic"], rf["loo_ic_mcse"], guard = 1.5)
+    check_criterion(name & ": WAIC", m, "waic", rf["waic"], null, guard = 1.5)
     check(name & ": Monte Carlo error of LOO-IC", m.mcse_loo, 0.5, 0, 0.49)
     check(name & ": effective size of the points, over 1,024", m.integration_ess / 1024, 0.8, 0, 0.25)
     if contains(rf, "log_marginal") then
-        check(name & ": log marginal likelihood", m.log_marginal, rf["log_marginal"], 0, 0.05)
+        check_log_marginal(name & ": log marginal likelihood", m.log_marginal, rf["log_marginal"], guard = 0.05)
         check(name & ": its Monte Carlo error", m.log_marginal_se, 0.02, 0, 0.0199)
     end
 end

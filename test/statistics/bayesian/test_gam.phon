@@ -41,11 +41,10 @@ var d_sim = load(DATA_SIM)
 var d_gt = load(DATA_GT)
 var d_k = load(DATA_K)
 
-# Hyperparameters: a mean within mean_sd reference SDs, an SD within sd_rel
-# of the reference SD, interval bounds within ci_sd reference SDs. Every
-# limit is passed to check() as an absolute tolerance: its relative one
-# applies to max(|expected|, 1), which is absolute for an SD below 1.
-function check_hyper(tag as String, m as Object, reference as Object, mean_sd as Number, sd_rel as Number, ci_sd as Number)
+# Hyperparameters, by the rule of the suite (`rule`). The limits of the mean
+# and the SD (`tol`) are tighter: they leave no room for the Monte Carlo
+# error of the reference.
+function check_hyper(tag as String, m as Object, reference as Object, rule as Object, tol as Object)
     var h = reference["hyper"]
     var names = h["names"]
     for i = 1 to len(names) do
@@ -55,17 +54,17 @@ function check_hyper(tag as String, m as Object, reference as Object, mean_sd as
             record_fail(tag & " hyper: '" & name & "' not found")
         else
             var s = h["post_sd"][i]
-            check(tag & " hyper mean[" & name & "]", m.hyper_posterior_mean[j], h["post_mean"][i], 0.0, mean_sd * s)
-            check(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, 0.0, sd_rel * s)
-            check(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], 0.0, ci_sd * s)
-            check(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], 0.0, ci_sd * s)
+            check_posterior(tag & " hyper mean[" & name & "]", "mean", m.hyper_posterior_mean[j], h["post_mean"][i], s, rule, guard = tol["hyper_mean_sd"])
+            check_posterior(tag & " hyper sd[" & name & "]", "sd", m.hyper_posterior_sd[j], s, s, rule, guard = tol["hyper_sd_rel"])
+            check_posterior(tag & " hyper lo[" & name & "]", "lower", m.hyper_ci_lower[j], h["ci_lower"][i], s, rule)
+            check_posterior(tag & " hyper hi[" & name & "]", "upper", m.hyper_ci_upper[j], h["ci_upper"][i], s, rule)
         end
     end
     check_int(tag & " number of hyperparameters", len(m.hyper_names), len(names))
 end
 
-# All coefficients: a mean within mean_sd reference SDs, an SD within sd_rel.
-function check_beta(tag as String, m as Object, reference as Object, mean_sd as Number, sd_rel as Number)
+# All coefficients, in the same way.
+function check_beta(tag as String, m as Object, reference as Object, rule as Object, tol as Object)
     var bm = reference["beta"]["post_mean"]
     var bs = reference["beta"]["post_sd"]
     var b = get_coef(m)
@@ -75,8 +74,8 @@ function check_beta(tag as String, m as Object, reference as Object, mean_sd as 
         return
     end
     for j = 1 to len(bm) do
-        check(tag & " beta mean[" & j & "]", b[j], bm[j], 0.0, mean_sd * bs[j])
-        check(tag & " beta sd[" & j & "]", se[j], bs[j], 0.0, sd_rel * bs[j])
+        check_posterior(tag & " beta mean[" & j & "]", "mean", b[j], bm[j], bs[j], rule, guard = tol["beta_mean_sd"])
+        check_posterior(tag & " beta sd[" & j & "]", "sd", se[j], bs[j], bs[j], rule, guard = tol["beta_sd_rel"])
     end
 end
 
@@ -96,17 +95,14 @@ function gam_case(tag as String, formula as String, data as Object, family as St
     else
         record_pass()
     end
-    check_hyper(tag, m, reference, tol["hyper_mean_sd"], tol["hyper_sd_rel"], tol["hyper_ci_sd"] + tol["hyper_ci_mc"])
-    check_beta(tag, m, reference, tol["beta_mean_sd"], tol["beta_sd_rel"])
+    check_hyper(tag, m, reference, fit_tol, tol)
+    check_beta(tag, m, reference, fit_tol, tol)
 end
 
 function gam_tolerance()
     var t = {}
     t["hyper_mean_sd"] = 0.10
     t["hyper_sd_rel"] = 0.10
-    t["hyper_ci_sd"] = 0.10
-    # Monte Carlo error of the reference, as ci_mc in default_tolerance().
-    t["hyper_ci_mc"] = 0.15
     t["beta_mean_sd"] = 0.10
     t["beta_sd_rel"] = 0.05
     return t

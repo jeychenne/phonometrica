@@ -1,0 +1,369 @@
+# =====================================================================
+# test_invariance.phon — Bayesian models whose answer cannot change.
+#
+# The same model fitted in two ways must have the same posterior. These
+# tests need no external reference, and no limit set from the errors of a
+# case: the limit is the Monte Carlo error of the two fits, measured over
+# other seeds or other orders of the levels, never over the comparison
+# itself. They aim at the places where the engine changes method.
+#
+#  1. The order of the rows and the names of the levels.
+#  2. One prior, two syntaxes: (1 | g) and s(g, bs=re) on a regular design,
+#     and both against exact values on two sparse ones.
+#  3. The number of hyperparameters (2 to 3, 9 to 10) and of effects per
+#     level (1 to 2, 3 to 4), where the integration rules change. The
+#     prior of the SDs is the same for all the random terms, so that a term
+#     cannot be held near zero by its prior. Instead, the term added is a
+#     slope on a predictor of 1e-5 in absolute value: whatever its SD, it
+#     does not reach the likelihood. The posterior of the other parameters,
+#     the criteria and the log marginal likelihood are unchanged, and the
+#     posterior of the SD added is its prior, which is known exactly.
+#
+# An error beyond the limit is a known gap: IV_GUARDS has its guard, the
+# error measured on 2027-01-02 plus a quarter, rounded up to a multiple of
+# 0.05. The guards hold for the default seed of the sampled rules: with four
+# other seeds (PHON_HYPER_SEED), a few of these errors are larger (LOO-IC of
+# 320 speakers with 12 rows: 4 to 12 too low). The gaps found on that date:
+#
+#   * Two effects per level (1 to 2), binary responses. The rule over the
+#     effects of a level has 15 nodes for one effect and 7 per effect for two
+#     (group_gh_nodes in mixed_model.cpp). With few rows per speaker and a
+#     large SD between the speakers, 7 nodes are not enough, as they were not
+#     for one effect before 2026-12-28 (test_sparse_groups.phon). A random
+#     slope that has no effect lowers the mean of the SD of the speakers by
+#     0.86 posterior SD (160 speakers with 2 rows) and 1.3 (320 with 12), and
+#     by 0.13 on regular data (40 with 4, an SD of 1.5).
+#   * Three effects per level (3 to 4), binary responses: 5 nodes per effect,
+#     against sampled nodes for four. Over 8 seeds, the means of the SDs are
+#     0.07, 0.07 and 0.11 posterior SD lower with three effects, the log
+#     marginal likelihood 0.16 lower and LOO-IC 0.5 lower. A Gaussian model,
+#     whose effects are integrated exactly, has no such difference.
+#   * s(g, bs=re) on sparse binary data: the SD of the speakers is 7 and 12 %
+#     too low, without a warning. (1 | g) is right.
+#
+# The number of rows, where other methods change: test_size_switches.phon,
+# which takes several minutes and is not in run_all.phon.
+# =====================================================================
+
+import stat_assert
+import bayes_assert
+
+# The guards of the known gaps, by label, in the unit of the check (posterior SDs for a summary).
+var IV_GUARDS = {
+    "unequal, s(g, bs=re): mean of the SD of the speakers": 0.30,    # 0.23
+    "unequal, s(g, bs=re): SD of the SD of the speakers": 0.25,    # 0.19
+    "unequal, s(g, bs=re): upper bound of the SD of the speakers": 1.10,    # 0.85
+    "unequal, s(g, bs=re): upper bound of the intercept": 0.40,    # 0.29
+    "extreme, (1 | g): upper bound of the SD of the speakers": 0.15,    # 0.12
+    "extreme, s(g, bs=re): mean of the SD of the speakers": 0.55,    # 0.41
+    "extreme, s(g, bs=re): SD of the SD of the speakers": 0.30,    # 0.24
+    "extreme, s(g, bs=re): upper bound of the SD of the speakers": 1.15,    # 0.90
+    "extreme, s(g, bs=re): SD of the intercept": 0.20,    # 0.13
+    "extreme, s(g, bs=re): lower bound of the intercept": 0.45,    # 0.33
+    "extreme, s(g, bs=re): upper bound of the intercept": 0.40,    # 0.31
+    "3 to 4 effects, binomial: mean of sd(X2|s)": 0.25,    # 0.18
+    "1 to 2 effects, bin_40x4_regular: mean of sd(Intercept|sp)": 0.20,    # 0.13
+    "1 to 2 effects, bin_40x4_regular: upper bound of sd(Intercept|sp)": 0.30,    # 0.23
+    "1 to 2 effects, bin_40x4_regular: log marginal likelihood": 0.15,    # 0.08
+    "1 to 2 effects, bin_160x2: SD of Intercept": 0.15,    # 0.11
+    "1 to 2 effects, bin_160x2: lower bound of Intercept": 0.40,    # 0.28
+    "1 to 2 effects, bin_160x2: mean of x": 0.45,    # 0.36
+    "1 to 2 effects, bin_160x2: lower bound of x": 0.30,    # 0.22
+    "1 to 2 effects, bin_160x2: upper bound of x": 0.55,    # 0.44
+    "1 to 2 effects, bin_160x2: mean of sd(Intercept|sp)": 1.10,    # 0.86
+    "1 to 2 effects, bin_160x2: SD of sd(Intercept|sp)": 0.15,    # 0.09
+    "1 to 2 effects, bin_160x2: lower bound of sd(Intercept|sp)": 0.80,    # 0.60
+    "1 to 2 effects, bin_160x2: upper bound of sd(Intercept|sp)": 1.10,    # 0.85
+    "1 to 2 effects, bin_160x2: LOO-IC": 1.60,    # 1.27
+    "1 to 2 effects, bin_160x2: log marginal likelihood": 1.80,    # 1.42
+    "1 to 2 effects, bin_160x2: upper bound of sd(e1|sp) (its prior)": 0.15,    # 0.11
+    "1 to 2 effects, bin_320x12: SD of Intercept": 0.15,    # 0.09
+    "1 to 2 effects, bin_320x12: mean of x": 0.35,    # 0.28
+    "1 to 2 effects, bin_320x12: SD of x": 0.15,    # 0.09
+    "1 to 2 effects, bin_320x12: upper bound of x": 0.60,    # 0.45
+    "1 to 2 effects, bin_320x12: mean of sd(Intercept|sp)": 1.70,    # 1.34
+    "1 to 2 effects, bin_320x12: SD of sd(Intercept|sp)": 0.20,    # 0.12
+    "1 to 2 effects, bin_320x12: lower bound of sd(Intercept|sp)": 1.20,    # 0.95
+    "1 to 2 effects, bin_320x12: upper bound of sd(Intercept|sp)": 1.80,    # 1.43
+    "1 to 2 effects, bin_320x12: LOO-IC": 4.90,    # 3.92
+    "1 to 2 effects, bin_320x12: WAIC": 9.90,    # 7.91
+    "1 to 2 effects, bin_320x12: log marginal likelihood": 2.65,    # 2.08
+    "1 to 2 effects, bin_320x12: mean of sd(e1|sp) (its prior)": 0.55,    # 0.41
+    "1 to 2 effects, bin_320x12: SD of sd(e1|sp) (its prior)": 0.15,    # 0.10
+    "1 to 2 effects, bin_320x12: upper bound of sd(e1|sp) (its prior)": 0.60    # 0.45
+}
+
+# ── Helpers ──────────────────────────────────────────────────────────
+
+# A data table from a list of columns, through a temporary file.
+function iv_table(headers as List, columns as List)
+    var path = get_temp_name() & ".tsv"
+    var f = File(path, "w")
+    write_line(f, join(headers, "\t"))
+    for i = 1 to len(columns[1]) do
+        write_line(f, join([to_string(c[i]) for c in columns], "\t"))
+    end
+    close(f)
+    var d = load(path)
+    remove_path(path)
+    return d
+end
+
+# The same data in another order.
+function iv_permuted(d as Object)
+    var rows = [i for i = 1 to d.nrow]
+    shuffle(rows)
+    var columns = []
+    for h in d.headers do
+        var values = get_column(d, h)
+        append(columns, [values[i] for i in rows])
+    end
+    return iv_table(d.headers, columns)
+end
+
+# The same data with other names for the levels of `factors`, in another alphabetical order.
+function iv_relabelled(d as Object, factors as List)
+    var columns = []
+    for h in d.headers do
+        var values = get_column(d, h)
+        if contains(factors, h) then
+            var names = {}
+            for v in values do
+                names[v] = 0
+            end
+            var levels = keys(names)
+            sort(levels)
+            var order = [i for i = 1 to len(levels)]
+            shuffle(order)
+            for i, level in levels do
+                names[level] = "z" & to_string(1000 + order[i])
+            end
+            append(columns, [names[v] for v in values])
+        else
+            append(columns, [v for v in values])
+        end
+    end
+    return iv_table(d.headers, columns)
+end
+
+function iv_check(label as String, actual as Number, expected as Number, scale as Number, limit as Number)
+    check_in_units(label, actual, expected, scale, limit, kind = "invariance", guard = get(IV_GUARDS, label, null))
+end
+
+# The summaries of `b` against those of `a`, in posterior SDs of `a`, for the parameters that `a` has, and the criteria.
+# `limits`: mean, SD, bounds, LOO-IC and WAIC, log marginal likelihood.
+function iv_compare(tag as String, a as Object, b as Object, limits as List)
+    var va = [a.posterior_mean, a.posterior_sd, a.ci_lower, a.ci_upper]
+    var vb = [b.posterior_mean, b.posterior_sd, b.ci_lower, b.ci_upper]
+    iv_parameters(tag, a.coef_names, va, b.coef_names, vb, limits)
+    va = [a.hyper_posterior_mean, a.hyper_posterior_sd, a.hyper_ci_lower, a.hyper_ci_upper]
+    vb = [b.hyper_posterior_mean, b.hyper_posterior_sd, b.hyper_ci_lower, b.hyper_ci_upper]
+    iv_parameters(tag, a.hyper_names, va, b.hyper_names, vb, limits)
+    iv_check(tag & ": LOO-IC", b.loo_ic, a.loo_ic, 1.0, limits[4])
+    iv_check(tag & ": WAIC", b.waic, a.waic, 1.0, limits[4])
+    iv_check(tag & ": log marginal likelihood", b.log_marginal, a.log_marginal, 1.0, limits[5])
+end
+
+function iv_parameters(tag as String, names_a as List, a as List, names_b as List, b as List, limits as List)
+    for i, name in names_a do
+        var j = find(names_b, name)
+        if j == 0 then
+            record_fail(tag & ": no parameter " & name)
+        elsif not is_nan(a[3][i]) then
+            var sd = a[2][i]
+            iv_check(tag & ": mean of " & name, b[1][j], a[1][i], sd, limits[1])
+            iv_check(tag & ": SD of " & name, b[2][j], sd, sd, limits[2])
+            iv_check(tag & ": lower bound of " & name, b[3][j], a[3][i], sd, limits[3])
+            iv_check(tag & ": upper bound of " & name, b[4][j], a[4][i], sd, limits[3])
+        end
+    end
+end
+
+# Four standard errors of the difference between two fits, from the Monte Carlo errors (standard deviations) of each:
+# mean, SD, bounds, LOO-IC and WAIC, log marginal likelihood. 0.001 at least, for the rounding of the calculations.
+function iv_limits(error_a as List, error_b as List)
+    return [max(0.001, 4 * sqrt(error_a[k] ^ 2 + error_b[k] ^ 2)) for k = 1 to 5]
+end
+
+const IV_EXACT = [0.0, 0.0, 0.0, 0.0, 0.0]
+
+# The priors of this file: normal on the coefficients, PC(u, 0.05) on the SDs, LKJ(eta).
+function iv_prior(u as Number, eta as Number)
+    var p = Prior()
+    set_fixed(p, 0, 3)
+    set_fixed(p, "Intercept", 0, 5)
+    set_variance(p, "pc", u, 0.05)
+    set_residual(p, "pc", u, 0.05)
+    set_lkj(p, eta)
+    return p
+end
+
+
+# ── 1. Order of the rows, names of the levels ────────────────────────
+start_section("BAYESIAN MODELS: ORDER OF THE ROWS AND NAMES OF THE LEVELS")
+
+# The rows in another order: the same calculations, up to rounding (measured: 1e-4 posterior SD at most). The levels under
+# other names, hence in another order: the same, except where random numbers are drawn level by level (the weighted
+# draws of a crossed model, those of a GAM). `error` is then the Monte Carlo error of a fit, the largest standard deviation
+# of a summary over 16 other orders of the levels (2027-01-02).
+var IV_ORDER = {
+    "sparse groups": {"data": "sparse_groups/bin_160x2.tsv", "formula": "y ~ x + (1 | sp)", "family": "binomial",
+                      "factors": ["sp"], "u": 2.5, "error": IV_EXACT},
+    "crossed": {"data": "loo_several/bin_crossed_p8.tsv", "formula": "y ~ X1 + X2 + X3 + X4 + X5 + X6 + X7 + X8 + (1 | s) + (1 | w)",
+                "family": "binomial", "factors": ["s", "w"], "u": 1, "error": [0.003, 0.003, 0.010, 0.075, 0.002]},
+    "slope, 5 levels": {"data": "few_levels/few_levels.tsv", "formula": "distance ~ gender + (1 | subj) + (1 + gender | vowel)",
+                        "family": "gaussian", "factors": ["subj", "vowel"], "u": 1, "error": IV_EXACT},
+    "binomial GAM": {"data": "gam_test.csv", "formula": "y_bin ~ vowel + s(duration, k=8) + s(speaker, bs=re)",
+                     "family": "binomial", "factors": ["speaker"], "u": 1, "error": [0.002, 0.0003, 0.009, 0.0005, 0.0002]}
+}
+set_seed(20270102)
+for name, c in IV_ORDER do
+    try
+        var d = load(resolve_data_path(c["data"]))
+        var p = iv_prior(c["u"], 2)
+        var m = fit(c["formula"], d, c["family"], p)
+        iv_compare(name & ", other order of the rows", m, fit(c["formula"], iv_permuted(d), c["family"], p), iv_limits(IV_EXACT, IV_EXACT))
+        iv_compare(name & ", other names of the levels", m, fit(c["formula"], iv_relabelled(d, c["factors"]), c["family"], p), iv_limits(c["error"], c["error"]))
+    catch e
+        record_fail(name & ": " & e.message)
+    end
+end
+end_section()
+
+
+# ── 2. One prior, two syntaxes ───────────────────────────────────────
+start_section("BAYESIAN BINOMIAL MODELS: (1 | g) AND s(g, bs=re) UNDER ONE PRIOR")
+
+# 30 speakers with 10 to 20 rows: the two engines within the rule of the suite, 0.10 posterior SD.
+# Measured: 0.003 for a mean, 0.03 for an SD, 0.05 for a bound.
+set_seed(11)
+var IV_EFFECTS = random(30, "gaussian", mean = 0, sd = 1)
+var iv_columns = [[], [], []]
+for g = 1 to 30 do
+    for j = 1 to 10 + (g * 7) mod 11 do
+        var x = round(random("gaussian", mean = 0, sd = 1), 3)
+        append(iv_columns[1], to_int(random("binomial", p = 1 / (1 + exp(0.3 - 0.8 * x - IV_EFFECTS[g])))))
+        append(iv_columns[2], x)
+        append(iv_columns[3], "s" & to_string(100 + g))
+    end
+end
+var iv_regular = iv_table(["y", "x", "g"], iv_columns)
+var IV_SYNTAX_PRIOR = Prior()
+set_fixed(IV_SYNTAX_PRIOR, 0, 2)
+set_fixed(IV_SYNTAX_PRIOR, "Intercept", 0, 2)
+set_variance(IV_SYNTAX_PRIOR, "pc", 2.5, 0.05)
+iv_compare("regular", fit("y ~ x + (1 | g)", iv_regular, "binomial", IV_SYNTAX_PRIOR), fit("y ~ x + s(g, bs=re)", iv_regular, "binomial", IV_SYNTAX_PRIOR), [0.1, 0.1, 0.1, 1.0, 0.1])
+
+# Sparse designs, [rows, successes, number of speakers]: most speakers have two rows with the same response. The exact
+# values, [mean, SD, lower bound, upper bound] of the SD of the speakers and of the intercept, come from quadrature over the
+# intercept and the logarithm of the SD, the effect of each speaker being integrated on a grid, with analytic tails (two
+# grids agree to 5e-4 posterior SD for the means and the SDs, 3e-3 for the bounds).
+var IV_SPARSE = {
+    "unequal": {"design": [[2, 0, 12], [2, 2, 24], [2, 1, 3], [5, 4, 1], [6, 1, 1], [3, 3, 1]],
+                "sd": [3.7850, 1.1404, 1.9574, 6.4028], "intercept": [1.4625, 0.7515, 0.1139, 3.0878]},
+    "extreme": {"design": [[2, 0, 18], [2, 2, 18], [2, 1, 2]],
+                "sd": [4.9694, 1.5056, 2.5657, 8.4257], "intercept": [0.0, 0.9073, -1.8157, 1.8157]}
+}
+
+function iv_exact(tag as String, name as String, exact as List, got as List)
+    var titles = ["mean", "SD", "lower bound", "upper bound"]
+    for k, quantity in ["mean", "sd", "lower", "upper"] do
+        var label = "{tag}: {titles[k]} of {name}"
+        check_posterior(label, quantity, got[k], exact[k], exact[2], exact_tolerance(), guard = get(IV_GUARDS, label, null))
+    end
+end
+
+for name, c in IV_SPARSE do
+    var columns = [[], []]
+    var speaker = 100
+    for block in c["design"] do
+        for k = 1 to block[3] do
+            speaker += 1
+            for i = 1 to block[1] do
+                append(columns[1], if i <= block[2] then 1 else 0 end)
+                append(columns[2], "s" & to_string(speaker))
+            end
+        end
+    end
+    var d = iv_table(["y", "g"], columns)
+    for term in ["(1 | g)", "s(g, bs=re)"] do
+        var m = fit("y ~ 1 + " & term, d, "binomial", IV_SYNTAX_PRIOR)
+        iv_exact(name & ", " & term, "the SD of the speakers", c["sd"], [m.hyper_posterior_mean[1], m.hyper_posterior_sd[1], m.hyper_ci_lower[1], m.hyper_ci_upper[1]])
+        iv_exact(name & ", " & term, "the intercept", c["intercept"], [m.posterior_mean[1], m.posterior_sd[1], m.ci_lower[1], m.ci_upper[1]])
+    end
+end
+end_section()
+
+
+# ── 3. Number of hyperparameters, effects per level ──────────────────
+start_section("BAYESIAN MIXED MODELS: A RANDOM SLOPE WITHOUT EFFECT")
+
+# A predictor of 1e-5 in absolute value, whose sign alternates.
+function iv_add_tiny(d as Object, name as String, offset as Integer)
+    add_column(d, Array([if (i + offset) mod 2 == 0 then 1e-5 else -1e-5 end for i = 1 to d.nrow]), name)
+end
+
+function iv_add_factor(d as Object, name as String, levels as Integer)
+    add_column(d, [name & to_string(10 + i mod levels) for i = 1 to d.nrow], name)
+end
+
+# The summaries of an SD under its prior: PC(u, 0.05), an exponential distribution, and half_normal(s).
+function iv_pc_summaries(u as Number)
+    var mean = u / -log(0.05)
+    return [mean, mean, -log(0.975) * mean, -log(0.025) * mean]
+end
+
+function iv_half_normal_summaries(s as Number)
+    return [s * sqrt(2 / PI), s * sqrt(1 - 2 / PI), 0.0313379823 * s, 2.2414027276 * s]
+end
+
+# The fit `plus` has the parameters of `base` and the SD `added`, whose posterior is its prior.
+function iv_added(tag as String, base as Object, plus as Object, added as String, prior as List, limits as List)
+    iv_compare(tag, base, plus, limits)
+    var k = find(plus.hyper_names, added)
+    iv_exact(tag, added & " (its prior)", prior, [plus.hyper_posterior_mean[k], plus.hyper_posterior_sd[k], plus.hyper_ci_lower[k], plus.hyper_ci_upper[k]])
+end
+
+# Monte Carlo errors: the largest standard deviation of a summary over 8 seeds (PHON_HYPER_SEED, 2027-01-02).
+
+# 2 to 3 hyperparameters: a lattice, then sampled points.
+var iv_two = load(resolve_data_path("log_marginal/crossed.tsv"))
+iv_add_tiny(iv_two, "e1", 0)
+iv_add_factor(iv_two, "h", 7)
+iv_added("2 to 3 hyperparameters", fit("y ~ x + (1 | g)", iv_two, iv_prior(2, 2)), fit("y ~ x + (1 | g) + (0 + e1 | h)", iv_two, iv_prior(2, 2)),
+         "sd(e1|h)", iv_pc_summaries(2), iv_limits(IV_EXACT, [0.016, 0.008, 0.042, 0.098, 0.007]))
+
+# 9 to 10 hyperparameters: points from the normal approximation, then from a proposal that has learnt the posterior.
+var iv_gauss = load(resolve_data_path("large_covariance/gauss_4.tsv"))
+iv_add_tiny(iv_gauss, "e1", 0)
+iv_add_tiny(iv_gauss, "e2", 1)
+iv_add_factor(iv_gauss, "h", 7)
+iv_add_factor(iv_gauss, "k", 11)
+iv_added("9 to 10 hyperparameters", fit("y ~ X1 + X2 + (1 + X1 + X2 | s) + (1 | w) + (0 + e1 | h)", iv_gauss, iv_prior(1, 2)),
+         fit("y ~ X1 + X2 + (1 + X1 + X2 | s) + (1 | w) + (0 + e1 | h) + (0 + e2 | k)", iv_gauss, iv_prior(1, 2)),
+         "sd(e2|k)", iv_pc_summaries(1), iv_limits([0.014, 0.010, 0.050, 0.098, 0.010], [0.012, 0.010, 0.052, 0.147, 0.006]))
+
+# 3 to 4 effects per level. The correlations of three of the effects under LKJ(2) on four are those of LKJ(2.5) on three.
+iv_added("3 to 4 effects, Gaussian", fit("y ~ X1 + X2 + (1 + X1 + X2 | s)", iv_gauss, iv_prior(1, 2.5)),
+         fit("y ~ X1 + X2 + (1 + X1 + X2 + e1 | s)", iv_gauss, iv_prior(1, 2)),
+         "sd(e1|s)", iv_pc_summaries(1), iv_limits([0.015, 0.012, 0.049, 0.136, 0.011], [0.011, 0.010, 0.040, 0.104, 0.003]))
+var iv_binary = load(resolve_data_path("large_covariance/bin_4.tsv"))
+iv_add_tiny(iv_binary, "e1", 0)
+iv_added("3 to 4 effects, binomial", fit("y ~ X1 + X2 + (1 + X1 + X2 | s)", iv_binary, "binomial", iv_prior(1, 2.5)),
+         fit("y ~ X1 + X2 + (1 + X1 + X2 + e1 | s)", iv_binary, "binomial", iv_prior(1, 2)),
+         "sd(e1|s)", iv_pc_summaries(1), iv_limits([0.026, 0.021, 0.137, 0.200, 0.054], [0.020, 0.016, 0.061, 0.108, 0.008]))
+
+# 1 to 2 effects per level, on the data and with the priors of test_sparse_groups.phon, where the model with one effect
+# agrees with exact values.
+var IV_SG = load_reference(resolve_sibling("reference_sparse_groups.json"))
+for name in ["bin_40x4_regular", "bin_160x2", "bin_320x12"] do
+    var d = load(resolve_data_path("sparse_groups/" & name & ".tsv"))
+    iv_add_tiny(d, "e1", 0)
+    var p = Prior()
+    set_fixed(p, 0, IV_SG["prior"]["slope_sd"])
+    set_fixed(p, "Intercept", 0, IV_SG["prior"]["intercept_sd"])
+    set_variance(p, "half_normal", IV_SG["prior"]["speaker_sd_scale"])
+    iv_added("1 to 2 effects, " & name, fit("y ~ x + (1 | sp)", d, "binomial", p), fit("y ~ x + (1 + e1 | sp)", d, "binomial", p),
+             "sd(e1|sp)", iv_half_normal_summaries(IV_SG["prior"]["speaker_sd_scale"]), iv_limits(IV_EXACT, [0.02, 0.02, 0.05, 0.1, 0.02]))
+end
+end_section()

@@ -549,6 +549,11 @@ extract_fit_brms <- function(fit) {
         out$loo_ic <- unname(l$estimates["looic", "Estimate"])
         out$p_loo  <- unname(l$estimates["p_loo", "Estimate"])
         out$se_loo <- unname(l$estimates["looic", "SE"])
+        # Monte Carlo error, on the scale of LOO-IC (ic_target() in
+        # bayes_assert.phon). An undefined error of an observation is left out.
+        if (!is.null(l$pointwise) && "mcse_elpd_loo" %in% colnames(l$pointwise)) {
+            out$loo_ic_mcse <- 2 * sqrt(sum(l$pointwise[, "mcse_elpd_loo"]^2, na.rm = TRUE))
+        }
         # The largest Pareto k (asserted loosely: other draws, see bayes_assert.phon).
         if (!is.null(l$diagnostics$pareto_k)) {
             out$max_pareto_k <- max(l$diagnostics$pareto_k, na.rm = TRUE)

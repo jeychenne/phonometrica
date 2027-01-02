@@ -17,15 +17,17 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var GP_REF = load_reference(resolve_sibling("reference_gam_predictions.json"))
 var gp_data = load(resolve_data_path("kyphosis_brinla.csv"))
 var gp_new = load(resolve_data_path("gam_predictions/newdata.tsv"))
 
 # The gaps between bounds and those of the reference, in posterior SDs:
-# the largest one within `largest`, their root mean square within `rms`,
-# for each covariate.
+# the largest one within the rule of the suite and `largest` (the guard),
+# their root mean square within `rms`, for each covariate.
 function gp_check(tag as String, lower as List, upper as List, r as Object, largest as Object, rms as Object)
+    var bound = default_tolerance()["lo_k"] + default_tolerance()["ci_mc"]
     for v = 1 to 3 do
         var name = GP_REF["covariates"][8 * v]
         var worst = 0.0
@@ -36,7 +38,7 @@ function gp_check(tag as String, lower as List, upper as List, r as Object, larg
             worst = max(worst, max(lo, hi))
             total += lo ^ 2 + hi ^ 2
         end
-        check(tag & " of " & name & ": largest gap of a bound, in SDs", worst, 0.0, 0.0, largest[name])
+        check_in_units(tag & " of " & name & ": largest gap of a bound, in SDs", worst, 0.0, 1.0, bound, guard = largest[name], spread = true)
         check(tag & " of " & name & ": root mean square gap of the bounds, in SDs", sqrt(total / 16), 0.0, 0.0, rms[name])
     end
 end
@@ -66,8 +68,8 @@ try
         var q = linear_posterior(m, l)
         append(lower, q["lower"])
         append(upper, q["upper"])
-        check("curve " & i & ": mean", q["mean"], curves["mean"][i], 0.0, 0.10 * curves["sd"][i])
-        check("curve " & i & ": SD", q["sd"], curves["sd"][i], 0.0, 0.10 * curves["sd"][i])
+        check_posterior("curve " & i & ": mean", "mean", q["mean"], curves["mean"][i], curves["sd"][i], default_tolerance(), guard = 0.10)
+        check_posterior("curve " & i & ": SD", "sd", q["sd"], curves["sd"][i], curves["sd"][i], default_tolerance(), guard = 0.10)
     end
     gp_check("curve", lower, upper, curves, LARGEST, RMS)
 

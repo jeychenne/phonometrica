@@ -62,11 +62,7 @@ var fs_d = load(join_path(FS_DIR, "traj.tsv"))
 var fs_nd = load(join_path(FS_DIR, "pred_traj.tsv"))
 
 function fs_true(label as String, cond as Boolean)
-    if cond then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, cond)
 end
 
 # A fit that must be refused, with a message containing `fragment`.

@@ -43,11 +43,7 @@ var b15_traj_new = load(resolve_data_path("gam_b15/traj_new.tsv"))
 var b15_small = load(resolve_data_path("gam_b15/small.tsv"))
 
 function b15_true(label as String, cond as Boolean)
-    if cond then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, cond)
 end
 
 function b15_string(label as String, actual as String, expected as String)

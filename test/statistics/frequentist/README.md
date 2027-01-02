@@ -102,7 +102,7 @@ phonometrica run_all.phon
 ```
 
 `run_all.phon` accumulates pass/fail counters via the shared
-`assert.phon` module and asserts a clean run at the end (non-zero
+`stat_assert.phon` module and asserts a clean run at the end (non-zero
 exit code on any failure, suitable for CI).
 
 Or per family — same surgical iteration:
@@ -277,6 +277,6 @@ max(|expected|, 1)). See the comment block at the top of each
 
 If your reference needs a non-standard fit summary field (e.g. a
 custom dispersion parameter), extend `check_fit` in
-`../lib/assert.phon` — the existing scaffolding (loglik, AIC, BIC,
+`../lib/stat_assert.phon` — the existing scaffolding (loglik, AIC, BIC,
 rse, r2, adj_r2, theta, phi, sigma, nu) covers every family in this
 suite.

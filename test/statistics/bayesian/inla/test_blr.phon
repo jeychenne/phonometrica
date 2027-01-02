@@ -31,8 +31,7 @@ var refs = refs_root["models"]
 start_section("BAYESIAN BLR (Ch3 INLA-reference)")
 
 var tol_inla = inla_tolerance()
-tol_inla["waic_abs"] = 0.2
-tol_inla["waic_se_mult"] = 0.0
+tol_inla["waic_guard"] = 0.2
 
 # ── B1, B2 usair (Gaussian) ──────────────────────────────────────
 var d1 = load(DATA_USAIR)

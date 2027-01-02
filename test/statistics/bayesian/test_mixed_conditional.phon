@@ -40,6 +40,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 function cd_data(name as String)
     return load(resolve_data_path("mixed_conditional/" & name & ".tsv"))
@@ -47,20 +48,11 @@ end
 
 # |a - b| <= tol * scale
 function cd_within(label as String, a as Number, b as Number, scale as Number, tol as Number)
-    var diff = abs(a - b)
-    if diff <= tol * scale then
-        record_pass()
-    else
-        record_fail(label & ": got " & to_string(a) & ", expected " & to_string(b) & " (difference " & to_string(diff / scale) & " of the scale " & to_string(scale) & ", tolerance " & to_string(tol) & ")")
-    end
+    check_in_units(label, a, b, scale, tol)
 end
 
 function cd_true(label as String, ok as Boolean, detail as String)
-    if ok then
-        record_pass()
-    else
-        record_fail(label & ": " & detail)
-    end
+    record_condition(label, ok, detail = detail)
 end
 
 # The priors of check_disp_mixed_stan.R: N(m0, s0) on the intercept,
@@ -100,7 +92,7 @@ start_section("BAYESIAN MIXED MODELS: THE COEFFICIENTS GIVEN THE HYPERPARAMETERS
 # above that of its normal approximation at the observed information,
 # which is exact for what it is; with nu close to 2 that posterior is not
 # normal. s(g, bs=re) corrects it by importance sampling (1.031 of Stan).
-# Tolerance: SD at least 0.86 of Stan's, mean within 0.06 SD.
+# Tolerance: SD within 14 % of Stan's, mean within 0.06 SD.
 #
 # s(g, bs=re): slope SD of (1|g) / s(g, bs=re) measured 0.981, 0.984,
 # 0.992 (before 0.936, 0.944, 0.953); tolerance 3 %.
@@ -119,13 +111,11 @@ for cs in STAN do
         var m = fit(cs[3] & " ~ x + (1|g)", d, fam, pr)
         cd_true(tag & " converged", m.converged, "the fit did not converge")
         var sd = m.posterior_sd[2]
-        cd_within(tag & " slope mean against Stan", m.posterior_mean[2], cs[8], cs[9], 0.06)
+        check_posterior(tag & " slope mean against Stan", "mean", m.posterior_mean[2], cs[8], cs[9], default_tolerance(), guard = 0.06)
+        check_posterior(tag & " slope SD against Stan", "sd", sd, cs[9], cs[9], default_tolerance(), guard = cs[10])
         if cs[10] < 0.1 then
-            cd_within(tag & " slope SD against Stan", sd, cs[9], cs[9], cs[10])
             var g = fit(cs[3] & " ~ x + s(g, bs=re)", d, fam, pr)
             cd_within(tag & " slope SD against s(g, bs=re)", sd, g.posterior_sd[2], g.posterior_sd[2], 0.03)
-        else
-            cd_true(tag & " slope SD against Stan", sd >= (1 - cs[10]) * cs[9], "got " & to_string(sd) & ", at least " & to_string((1 - cs[10]) * cs[9]) & " expected")
         end
     catch err
         record_fail(tag & ": " & err.message)

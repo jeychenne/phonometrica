@@ -65,12 +65,13 @@ bayes_fit_and_check("R4", "live ~ conc_scaled * brood + (1|id)", d_nitrofen, "po
 # exact log density at the mode, by quadrature). Stan (brms 2.22, 4 chains
 # of 2500 draws, the engine's default priors as in _helpers.R) gives 1420.3,
 # Monte Carlo SE 1.4. The engine gave 1466.2 with its draws, 1427.9 without
-# them: the check is against Stan's value, within 6 (four Monte Carlo SE).
+# them: the check is against Stan's value, whose error is part of the target.
 # p_WAIC is not compared: INLA's suffers from the same approximation, and
 # Stan's was not recorded.
 var d_ohio = load(DATA_OHIO)
 var ref_r5 = refs["R5"]
 ref_r5["fit"]["waic"] = 1420.317
+ref_r5["fit"]["waic_mcse"] = 1.4
 ref_r5["fit"]["p_waic"] = null
 # The posterior too (fix batch 25b, which corrects the posterior of the child
 # SD for the same Laplace error): Stan, 4 chains of 4500 draws, the engine's
@@ -86,10 +87,8 @@ ref_r5["hyper"]["post_sd"] = [0.189438]
 ref_r5["hyper"]["ci_lower"] = [1.85796]
 ref_r5["hyper"]["ci_upper"] = [2.60050]
 var tol_r5 = default_tolerance()
-tol_r5["waic_abs"] = 6.0
-# Known gap: the upper bound of the child SD is 0.27 posterior SD below
-# Stan's (26/12/2026; limit 0.32 with the Monte Carlo error).
-tol_r5["hyper[sd(Intercept|id)]_hi_k"] = 0.17
+# The upper bound of the child SD, which had a limit of its own (0.27 posterior
+# SD below Stan's on 26/12/2026), is within the rule since 2027-01-02 (0.22).
 bayes_fit_and_check("R5", "resp ~ age + smoke + (1|id)", d_ohio, "binomial", ref_r5, tol_r5)
 
 end_section()

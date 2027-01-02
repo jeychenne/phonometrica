@@ -30,6 +30,23 @@
 #   2. check_fit skips any reference field whose value is null.
 #   3. ranef arrays are tolerated as JSON arrays or scalars
 #      (auto_unbox=TRUE artifact) via coerce_to_list.
+#
+# Target and guard:
+#   Every numerical check goes through record_check(), with a target (the
+#   accuracy expected from the engine) and a guard (the limit beyond which
+#   the run fails). They are equal in most checks. An error beyond the
+#   target and within the guard is a known gap: it is neither a pass nor a
+#   failure, and report() lists it. A guard is only wider than its target
+#   for a gap that has been measured, with its value and its date beside it,
+#   or for the variation of a sampled rule over its seeds.
+#   When such a check meets its target, report() lists it as a closed gap:
+#   its guard can be removed. A guard tighter than the target cannot hide
+#   anything and needs no comment.
+#
+# Log of the checks:
+#   If the current directory has an empty file named checks.tsv when the
+#   first test starts, one tab-separated line per check is written to it
+#   (see log_check(); summary: ../summarize_checks.py).
 # =====================================================================
 
 # --------------------------------------------------------------------
@@ -38,19 +55,27 @@
 
 var n_passed = 0
 var n_failed = 0
+# One Table per known gap, and per closed one (see record_check()).
+var known_gaps = []
+var closed_gaps = []
 var cur_section = ""
 var section_failed_baseline = 0
+var section_gaps_baseline = 0
 
 function reset_counters()
     n_passed = 0
     n_failed = 0
+    known_gaps = []
+    closed_gaps = []
     cur_section = ""
     section_failed_baseline = 0
+    section_gaps_baseline = 0
 end
 
 function start_section(name as String)
     cur_section = name
     section_failed_baseline = n_failed
+    section_gaps_baseline = len(known_gaps)
     print("")
     print("----------------------------------------------------------------------")
     print(" {name}")
@@ -59,25 +84,120 @@ end
 
 function end_section()
     var in_section = n_failed - section_failed_baseline
+    var gaps = len(known_gaps) - section_gaps_baseline
+    var suffix = if gaps > 0 then ", {gaps} known gap(s)" else "" end
     if in_section == 0 then
-        print("  [{cur_section}] OK")
+        print("  [{cur_section}] OK{suffix}")
     else
-        print("  [{cur_section}] {in_section} failure(s)")
+        print("  [{cur_section}] {in_section} failure(s){suffix}")
     end
     cur_section = ""
 end
 
 # --------------------------------------------------------------------
-# Pass/fail recorders.
+# The log of the checks: one line per check, with the columns of
+# LOG_COLUMNS. It is written to checks.tsv in the current directory if this
+# file exists and is empty, so that a finished log is never overwritten:
+#
+#     : > checks.tsv
+#     phon_stats -I test/statistics/lib test/statistics/bayesian/run_all.phon
+#
+# `kind` is the quantity compared: "mean", "sd", "lower", "upper" (posterior
+# summaries, whose scale is the posterior SD of the reference), "loo", "waic",
+# "p_loo", "p_waic", "pareto_k", "pd", "log_marginal", "pvalue", "count" (an
+# exact equality), "condition" (true or false, without values) or "value" (any other number).
+# --------------------------------------------------------------------
+
+const LOG_FILE = "checks.tsv"
+const LOG_COLUMNS = ["test", "label", "kind", "actual", "expected", "error", "scale", "target", "guard", "outcome"]
+var check_log = null
+
+if exists(LOG_FILE) then
+    if read_file(LOG_FILE) == "" then
+        check_log = File(LOG_FILE, "w")
+        write_line(check_log, join(LOG_COLUMNS, "\t"))
+    else
+        print("NOTE: {LOG_FILE} is not empty: the checks are not logged.")
+    end
+end
+
+function log_check(label as String, kind as String, values as List, outcome as String)
+    if check_log == null then
+        return
+    end
+    var text = "" & label
+    replace(text, "\t", " ")
+    replace(text, "\n", " ")
+    var fields = [strip_extension(get_base_name(get_script_path())), text, kind]
+    for v in values do
+        append(fields, if v == null then "" else to_string(v) end)
+    end
+    append(fields, outcome)
+    write_line(check_log, join(fields, "\t"))
+end
+
+# --------------------------------------------------------------------
+# Recorders. record_check() is the one of every numerical comparison, and
+# record_condition() that of a property which holds or not. record_pass()
+# and record_fail() are for the other cases (a fit that raises an error...).
 # --------------------------------------------------------------------
 
 function record_pass()
     n_passed += 1
+    log_check("", "condition", [null, null, null, null, null, null], "pass")
 end
 
 function record_fail(msg as String)
     n_failed += 1
     print("    FAIL: {msg}")
+    log_check(msg, "condition", [null, null, null, null, null, null], "fail")
+end
+
+function record_condition(label as String, ok, detail = "")
+    if ok then
+        n_passed += 1
+        log_check(label, "condition", [null, null, null, null, null, null], "pass")
+    else
+        record_fail(if detail == "" then label else label & ": " & detail end)
+    end
+end
+
+# The error of `actual` against its target and its guard, all three in the
+# unit of the values. `scale` is the unit in which the error is displayed (the
+# posterior SD of the reference), or 0 if there is none. `note` is shown with
+# the gap. `spread = true` is for a guard that covers the variation of a
+# sampled rule over its seeds (PHON_HYPER_SEED), and not a gap measured with
+# the seed of the engine: a check that meets its target is then an ordinary
+# pass, not a closed gap. A NaN is a failure.
+function record_check(label as String, kind as String, actual as Number, expected as Number, scale as Number, target as Number, guard as Number, note = "", spread = false)
+    var error = if actual == expected then 0.0 else abs(actual - expected) end
+    var outcome = "pass"
+    if not at_most(error, guard) then
+        outcome = "fail"
+        n_failed += 1
+        var in_scale = if scale > 0 then ", {error / scale} of the scale {scale}" else "" end
+        print("    FAIL: {label}: got {actual}, expected {expected} (difference {error}{in_scale}; limit {guard})")
+    elsif not at_most(error, target) then
+        outcome = "gap"
+        append(known_gaps, gap_entry(label, error, scale, target, guard, note))
+    else
+        n_passed += 1
+        if guard > target and not spread then
+            outcome = "closed"
+            append(closed_gaps, gap_entry(label, error, scale, target, guard, note))
+        end
+    end
+    log_check(label, kind, [actual, expected, error, scale, target, guard], outcome)
+end
+
+function gap_entry(label as String, error as Number, scale as Number, target as Number, guard as Number, note as String)
+    var unit = if scale > 0 then scale else 1.0 end
+    var sd = if scale > 0 and scale != 1.0 then " SD" else "" end
+    var text = "{label}: {to_string(error / unit, 3)}{sd} (target {to_string(target / unit, 3)}, guard {to_string(guard / unit, 3)})"
+    if note != "" then
+        text = text & " - " & note
+    end
+    return {"test": strip_extension(get_base_name(get_script_path())), "text": text}
 end
 
 function record_note(msg as String)
@@ -97,34 +217,26 @@ function at_most(x as Number, limit as Number)
 end
 
 # --------------------------------------------------------------------
-# Approximate equality. Returns true if either tolerance is met:
-#   |actual - expected| <= atol
-#   |actual - expected| <= rtol * max(1, |expected|)
-# The floor of 1 in the relative branch keeps the tolerance from
-# vanishing for tiny references.
-# --------------------------------------------------------------------
-
-function approx_eq(actual as Number, expected as Number, rtol as Number, atol as Number)
-    var diff = abs(actual - expected)
-    var scale = abs(expected)
-    if scale < 1.0 then
-        scale = 1.0
-    end
-    return actual == expected or at_most(diff, atol) or at_most(diff, rtol * scale)
-end
-
-# --------------------------------------------------------------------
-# check — numeric comparison with tolerance. Records a pass or
-# failure and prints a useful message on failure.
+# check — numeric comparison with tolerance: |actual - expected| is at most
+# atol or rtol * max(1, |expected|). The floor of 1 keeps the relative
+# tolerance from vanishing for tiny references.
 # --------------------------------------------------------------------
 
 function check(label as String, actual as Number, expected as Number, rtol as Number, atol as Number)
-    if approx_eq(actual, expected, rtol, atol) then
-        n_passed += 1
-    else
-        n_failed += 1
-        print("    FAIL: {label}: got {actual}, expected {expected} (rtol={rtol}, atol={atol})")
+    var scale = abs(expected)
+    if not (scale >= 1.0) then
+        scale = 1.0
     end
+    var limit = max(atol, rtol * scale)
+    record_check(label, "value", actual, expected, 0.0, limit, limit)
+end
+
+# The same in the unit `scale`, the posterior SD of the reference in most
+# cases: |actual - expected| is at most tol * scale. `guard`, also in this
+# unit, `note` and `spread` are those of record_check().
+function check_in_units(label as String, actual as Number, expected as Number, scale as Number, tol as Number, kind = "value", guard = null, note = "", spread = false)
+    var limit = if guard == null then tol else guard end
+    record_check(label, kind, actual, expected, scale, tol * scale, limit * scale, note = note, spread = spread)
 end
 
 # P-values: relative to the p-value itself rather than to max(|p|, 1), so
@@ -132,23 +244,13 @@ end
 # 2e-5 — the accuracy of the Davies algorithm R packages such as mgcv use
 # for weighted χ² tails (references keep 6 significant digits).
 function check_pvalue(label as String, actual as Number, expected as Number, rtol as Number)
-    var diff = abs(actual - expected)
-    if at_most(diff, 2e-5) or at_most(diff, rtol * abs(expected)) then
-        n_passed += 1
-    else
-        n_failed += 1
-        print("    FAIL: {label}: got {actual}, expected {expected} (rtol={rtol}, atol=2e-5)")
-    end
+    var limit = max(2e-5, rtol * abs(expected))
+    record_check(label, "pvalue", actual, expected, 0.0, limit, limit)
 end
 
 # Exact equality for integer-valued quantities (nobs, ncoef, ngroup ...).
 function check_int(label as String, actual as Number, expected as Number)
-    if actual == expected then
-        n_passed += 1
-    else
-        n_failed += 1
-        print("    FAIL: {label}: got {actual}, expected {expected}")
-    end
+    record_check(label, "count", actual, expected, 0.0, 0.0, 0.0)
 end
 
 # --------------------------------------------------------------------
@@ -287,8 +389,7 @@ end
 function lookup_or_fail(label as String, names as List, values as Object, target as String)
     var i = find(names, target)
     if i == 0 then
-        n_failed += 1
-        print("    FAIL: {label}: name not found: '{target}'")
+        record_fail("{label}: name not found: '{target}'")
         return null
     end
     return values[i]
@@ -604,14 +705,35 @@ function load_reference(path as String)
 end
 
 # --------------------------------------------------------------------
-# report — final tally. The caller typically follows with
+# report — the known gaps, the closed ones and the final tally. The caller
+# typically follows with
 #   assert(stat_assert.n_failed == 0, "test suite has failures")
+# so that the exit status depends on the failures alone. The workflow
+# .github/workflows/stats.yml reads the "Results:" line.
 # --------------------------------------------------------------------
 
+function print_gaps(title as String, gaps as List)
+    if is_empty(gaps) then
+        return
+    end
+    print("")
+    print(" {title}")
+    var test = ""
+    for gap in gaps do
+        if gap["test"] != test then
+            test = gap["test"]
+            print("   {test}")
+        end
+        print("     " & gap["text"])
+    end
+end
+
 function report()
+    print_gaps("Known gaps (beyond the target, within the guard)", known_gaps)
+    print_gaps("Closed gaps (within the target: the guard can be removed)", closed_gaps)
     print("")
     print("======================================================================")
-    print(" Results: {n_passed} passed, {n_failed} failed")
+    print(" Results: {n_passed} passed, {len(known_gaps)} known gaps, {n_failed} failed")
     print("======================================================================")
 end
 

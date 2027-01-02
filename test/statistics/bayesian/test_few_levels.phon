@@ -15,12 +15,12 @@
 # Two models, each with the predictor coded -0.5 / 0.5 and with its sign
 # reversed ("flipped"), which is the same model:
 #     distance ~ gender + (1|subj) + (1 + gender|vowel) [+ (1|sv)]
-#  1. Each coding against the exact posterior. Errors in exact posterior
-#     SDs: mean of a hyperparameter 0.10 and its bounds 0.30; bounds of a
-#     coefficient 0.15, and its posterior SD within 10 %.
-#     The errors of the rule are at most a third of these (root mean square
+#  1. Each coding against the exact posterior, by the rule of the suite
+#     (exact_tolerance()): 0.10 exact posterior SD. The guards of the bounds
+#     are wider, 0.30 for a hyperparameter and 0.15 for a coefficient: the
+#     errors of the rule are at most a third of these (root mean square
 #     over its seeds), so that another seed passes as well.
-#  2. The two codings against each other: the same tolerances.
+#  2. The two codings against each other, in the same way.
 #  3. The number of points of the rule is unchanged (integration_points).
 #
 # References: reference_few_levels.json, written with the data
@@ -28,16 +28,9 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var FL_REF = load_reference(resolve_sibling("reference_few_levels.json"))["models"]
-
-function fl_within(label as String, a as Number, b as Number, scale as Number, tol as Number)
-    if abs(a - b) <= tol * scale then
-        record_pass()
-    else
-        record_fail(label & ": " & to_string(a) & " and " & to_string(b) & ", " & to_string(abs(a - b) / scale) & " of " & to_string(scale) & " apart, tolerance " & to_string(tol))
-    end
-end
 
 # The summaries of a fit, [mean, SD, lower, upper] by parameter, in the coding of `gender`.
 function fl_summaries(m, flipped as Boolean)
@@ -66,18 +59,19 @@ function fl_summaries(m, flipped as Boolean)
 end
 
 function fl_compare(tag as String, got, expected, sds)
+    var rule = exact_tolerance()
     for name, r in expected do
         var g = got[name]
         var sd = sds[name]["sd"]
         if name == "Intercept" or name == "gender" then
-            fl_within(tag & " mean of " & name, g[1], r[1], sd, 0.02)
-            fl_within(tag & " SD of " & name, g[2], r[2], sd, 0.10)
-            fl_within(tag & " lower bound of " & name, g[3], r[3], sd, 0.15)
-            fl_within(tag & " upper bound of " & name, g[4], r[4], sd, 0.15)
+            check_posterior(tag & " mean of " & name, "mean", g[1], r[1], sd, rule, guard = 0.02)
+            check_posterior(tag & " SD of " & name, "sd", g[2], r[2], sd, rule)
+            check_posterior(tag & " lower bound of " & name, "lower", g[3], r[3], sd, rule, guard = 0.15, spread = true)
+            check_posterior(tag & " upper bound of " & name, "upper", g[4], r[4], sd, rule, guard = 0.15, spread = true)
         else
-            fl_within(tag & " mean of " & name, g[1], r[1], sd, 0.10)
-            fl_within(tag & " lower bound of " & name, g[3], r[3], sd, 0.30)
-            fl_within(tag & " upper bound of " & name, g[4], r[4], sd, 0.30)
+            check_posterior(tag & " mean of " & name, "mean", g[1], r[1], sd, rule)
+            check_posterior(tag & " lower bound of " & name, "lower", g[3], r[3], sd, rule, guard = 0.30, spread = true)
+            check_posterior(tag & " upper bound of " & name, "upper", g[4], r[4], sd, rule, guard = 0.30, spread = true)
         end
     end
 end
@@ -110,7 +104,7 @@ for name, reference in FL_REF do
         fl_compare(name & ", gender:", sa, exact, reference["parameters"])
         fl_compare(name & ", flipped:", sb, exact, reference["parameters"])
         fl_compare(name & ", the two codings:", sa, sb, reference["parameters"])
-        fl_within(name & ", integration_points", a.integration_points, points, 1, 0)
+        check_int(name & ", integration_points", a.integration_points, points)
     catch err
         record_fail(name & ": " & err.message)
     end

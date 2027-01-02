@@ -43,13 +43,18 @@ start_section("BAYESIAN GAM (Ch9 INLA-reference, different bases)")
 # ── Tolerances ────────────────────────────────────────────────────
 # The gaps come from the bases. On 26/12/2026: WAIC 4.9 (M_A) and 4.8 (M_K),
 # p_WAIC 0.4 and 5.0; residual SD of M_A, mean 0.26 posterior SD, bounds 0.25
-# and 0.31.
+# and 0.31. They are reported as known gaps, with this note, but say nothing
+# about the accuracy of the engine.
 var tol_gam = inla_tolerance()
-tol_gam["waic_abs"]  = 8.0
-tol_gam["pwaic_abs"] = 7.0
+tol_gam["note"] = "R-INLA fits another model (rw2)"
+tol_gam["waic_guard"]  = 8.0
 tol_gam["hyper[sd(residual)]_mean_k"] = 0.35
 tol_gam["hyper[sd(residual)]_lo_k"]   = 0.20
 tol_gam["hyper[sd(residual)]_hi_k"]   = 0.25
+var tol_gam_k = inla_tolerance()
+tol_gam_k["note"] = tol_gam["note"]
+tol_gam_k["waic_guard"]  = 8.0
+tol_gam_k["pwaic_guard"] = 7.0
 
 # ── M_A: gamSim Gaussian ──────────────────────────────────────────
 var d_gam_sim = load(DATA_GAM_SIM)
@@ -90,7 +95,7 @@ catch err
     record_fail("M_K: fit() threw exception: " & err.message)
 end
 if m_k != null then
-    bayes_check_fit("M_K", m_k, ref_k, tol_gam)
+    bayes_check_fit("M_K", m_k, ref_k, tol_gam_k)
     var b0 = get_coef(m_k)[1]
     if b0 > -6.0 and b0 < 1.0 then
         record_pass()

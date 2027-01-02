@@ -40,11 +40,7 @@
 import stat_assert
 
 function br_true(label as String, ok as Boolean, detail as String)
-    if ok then
-        record_pass()
-    else
-        record_fail(label & ": " & detail)
-    end
+    record_condition(label, ok, detail = detail)
 end
 
 # The number of lines of a warning that contain `what`.

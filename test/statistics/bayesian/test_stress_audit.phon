@@ -15,6 +15,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 start_section("STRESS-TEST AUDIT OF 2026-12-31: SEPARATED DATA, BAYESIAN")
 
@@ -25,13 +26,13 @@ set_fixed(sab_prior, "NV", 0, SAB_REF["prior_sd"])
 var sab = fit("HG ~ NV", load(resolve_data_path("stress_audit/separation.tsv")), "binomial", sab_prior)
 for j, name in ["intercept", "NV"] do
     var rf = SAB_REF[name]
-    var tol = 0.05 * rf["sd"]
+    var rule = exact_tolerance()
     var label = "separation, " & name
-    check(label & ": mean", sab.posterior_mean[j], rf["mean"], 0.0, tol)
-    check(label & ": median", sab.posterior_median[j], rf["median"], 0.0, tol)
-    check(label & ": lower bound", sab.ci_lower[j], rf["lower"], 0.0, tol)
-    check(label & ": upper bound", sab.ci_upper[j], rf["upper"], 0.0, tol)
-    check(label & ": SD", sab.posterior_sd[j], rf["sd"], 0.0, 0.01 * rf["sd"])
+    check_posterior(label & ": mean", "mean", sab.posterior_mean[j], rf["mean"], rf["sd"], rule, guard = 0.05)
+    check_posterior(label & ": median", "mean", sab.posterior_median[j], rf["median"], rf["sd"], rule, guard = 0.05)
+    check_posterior(label & ": lower bound", "lower", sab.ci_lower[j], rf["lower"], rf["sd"], rule, guard = 0.05)
+    check_posterior(label & ": upper bound", "upper", sab.ci_upper[j], rf["upper"], rf["sd"], rule, guard = 0.05)
+    check_posterior(label & ": SD", "sd", sab.posterior_sd[j], rf["sd"], rf["sd"], rule, guard = 0.01)
 end
 if sab.converged and contains(sab.warning, "for NV, the posterior rests on the prior on one side") then
     record_pass()

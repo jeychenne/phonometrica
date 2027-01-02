@@ -14,12 +14,12 @@
 #
 #  1. Gaussian random intercepts (two hyperparameters), exact posterior:
 #     coefficient SDs within 0.5 %, interval bounds within 0.01 SD, the
-#     mean of the speaker SD within 1 % and its bounds within 0.3 of its
-#     posterior SD.
+#     mean of the speaker SD within 1 % and its bounds within 0.1 of its
+#     posterior SD, but for two upper bounds (known gaps, guard 0.3).
 #  2. Crossed random intercepts (three) and a random slope with a
 #     correlation (four), exact posterior: SDs within 3 % and 4 %, bounds
 #     within 0.07 SD; the hyperparameter means within 5 %; the correlation
-#     within 0.05, its bounds within 0.15.
+#     within 0.05, its bounds within 0.025 (a tenth of its posterior SD).
 #  3. Binary and Poisson random intercepts (one hyperparameter): the
 #     exact posterior is out of reach of the Laplace approximation (the
 #     normal approximation given theta makes binary SDs 2 to 8 % too
@@ -43,6 +43,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 function ir_data(name as String)
     return load(resolve_data_path("integration_rule/" & name & ".tsv"))
@@ -50,40 +51,34 @@ end
 
 # |a - b| <= tol * scale
 function ir_within(label as String, a as Number, b as Number, scale as Number, tol as Number)
-    var diff = abs(a - b)
-    if diff <= tol * scale then
-        record_pass()
-    else
-        record_fail(label & ": got " & to_string(a) & ", expected " & to_string(b) & " (difference " & to_string(diff / scale) & " of the scale " & to_string(scale) & ", tolerance " & to_string(tol) & ")")
-    end
+    check_in_units(label, a, b, scale, tol)
 end
 
 function ir_true(label as String, ok as Boolean, detail as String)
-    if ok then
-        record_pass()
-    else
-        record_fail(label & ": " & detail)
-    end
+    record_condition(label, ok, detail = detail)
 end
 
 # The coefficients of m against an exact posterior: SD ratio within sd_tol
-# of 1, both bounds within b_tol exact SDs.
+# of 1, mean and both bounds within b_tol exact SDs, limits tighter than the
+# rule of the suite (exact_tolerance()).
 function ir_coefs(tag as String, m, mean as List, sd as List, lo as List, hi as List, sd_tol as Number, b_tol as Number)
+    var rule = exact_tolerance()
     for j = 1 to len(sd) do
-        ir_within(tag & " SD of coefficient " & j, m.posterior_sd[j], sd[j], sd[j], sd_tol)
-        ir_within(tag & " lower bound of coefficient " & j, m.ci_lower[j], lo[j], sd[j], b_tol)
-        ir_within(tag & " upper bound of coefficient " & j, m.ci_upper[j], hi[j], sd[j], b_tol)
-        ir_within(tag & " mean of coefficient " & j, m.posterior_mean[j], mean[j], sd[j], b_tol)
+        check_posterior(tag & " SD of coefficient " & j, "sd", m.posterior_sd[j], sd[j], sd[j], rule, guard = sd_tol)
+        check_posterior(tag & " lower bound of coefficient " & j, "lower", m.ci_lower[j], lo[j], sd[j], rule, guard = b_tol)
+        check_posterior(tag & " upper bound of coefficient " & j, "upper", m.ci_upper[j], hi[j], sd[j], rule, guard = b_tol)
+        check_posterior(tag & " mean of coefficient " & j, "mean", m.posterior_mean[j], mean[j], sd[j], rule, guard = b_tol)
     end
 end
 
-# A hyperparameter (an SD): mean within m_tol (relative), bounds within
-# b_tol of its exact posterior SD.
-function ir_hyper(tag as String, m, k as Integer, mean as Number, sd as Number, lo as Number, hi as Number, m_tol as Number, b_tol as Number)
+# A hyperparameter (an SD): mean within m_tol (relative), bounds within the
+# rule of the suite. hi_guard is the guard of an upper bound with a known gap.
+function ir_hyper(tag as String, m, k as Integer, mean as Number, sd as Number, lo as Number, hi as Number, m_tol as Number, hi_guard as Number)
     var name = m.hyper_names[k]
+    var rule = exact_tolerance()
     ir_within(tag & " mean of " & name, m.hyper_posterior_mean[k], mean, mean, m_tol)
-    ir_within(tag & " lower bound of " & name, m.hyper_ci_lower[k], lo, sd, b_tol)
-    ir_within(tag & " upper bound of " & name, m.hyper_ci_upper[k], hi, sd, b_tol)
+    check_posterior(tag & " lower bound of " & name, "lower", m.hyper_ci_lower[k], lo, sd, rule)
+    check_posterior(tag & " upper bound of " & name, "upper", m.hyper_ci_upper[k], hi, sd, rule, guard = hi_guard, note = if hi_guard > 0.1 then "the bound of the reference is approximate" else "" end)
 end
 
 function ir_binary_prior()
@@ -105,11 +100,15 @@ start_section("BAYESIAN MIXED MODELS: INTEGRATION OVER THE HYPERPARAMETERS (A5b-
 # 0.11); speaker SD mean 1.0024 and 1.0056 of the exact one (before 1.044,
 # 0.828), its bounds within 0.27 of its posterior SD (G3's upper bound;
 # before 0.92).
+# These two upper bounds (G1 and G3) are known gaps, due in part to the
+# reference, whose bounds are read on a lattice of step 0.25 SD: with a grid
+# of 600 x 160 points, they are 66.82 and 19.97 instead of 68.62 and 19.08, and
+# the engine (66.27 and 20.54) is 0.04 and 0.11 SD from them (2027-01-02).
 try
     var m = fit("y ~ x + z + (1|g)", ir_data("g1"), "gaussian", Prior())
     ir_coefs("G1", m, [600.18, 3.9721, 51.779], [29.742, 1.2056, 28.789], [541.85, 1.6012, -7.7102], [659.25, 6.3556, 109.18], 0.005, 0.01)
-    ir_hyper("G1", m, 1, 26.788, 15.686, 6.3791, 68.624, 0.01, 0.3)
-    ir_hyper("G1", m, 2, 30.456, 3.873, 23.927, 38.962, 0.01, 0.3)
+    ir_hyper("G1", m, 1, 26.788, 15.686, 6.3791, 68.624, 0.01, 0.3)    # known gap: 0.15 SD (2027-01-02), see above
+    ir_hyper("G1", m, 2, 30.456, 3.873, 23.927, 38.962, 0.01, 0.1)
     ir_true("G1 integration_points", m.integration_points > 100, "got " & to_string(m.integration_points))
     ir_true("G1 integration_ess", m.integration_ess != m.integration_ess, "a lattice has no effective sample size (NaN), got " & to_string(m.integration_ess))
     # 5. The same model with s(g, bs=re): coefficient SDs and the mean of
@@ -127,8 +126,8 @@ end
 try
     var m = fit("y ~ x + grp + (1|g)", ir_data("g3"), "gaussian", Prior())
     ir_coefs("G3", m, [301.97, 26.096, 13.572], [7.8758, 5.8543, 10.46], [286.42, 14.565, -7.0669], [317.48, 37.6, 34.185], 0.005, 0.01)
-    ir_hyper("G3", m, 1, 6.5997, 5.3934, 0.25405, 19.075, 0.01, 0.3)
-    ir_hyper("G3", m, 2, 34.603, 3.3345, 28.847, 42.056, 0.01, 0.3)
+    ir_hyper("G3", m, 1, 6.5997, 5.3934, 0.25405, 19.075, 0.01, 0.3)    # known gap: 0.27 SD (2027-01-02)
+    ir_hyper("G3", m, 2, 34.603, 3.3345, 28.847, 42.056, 0.01, 0.1)
 catch err
     record_fail("G3: " & err.message)
 end
@@ -168,8 +167,8 @@ try
     ir_coefs("G10", m, [412.6, 62.629], [13.201, 7.0828], [386.11, 48.192], [438.96, 76.489], 0.04, 0.07)
     ir_true("G10 hyperparameter 3", m.hyper_names[3] == "cor(Intercept,xc|g)", "got " & m.hyper_names[3])
     ir_within("G10 mean of the correlation", m.hyper_posterior_mean[3], 0.70349, 1, 0.05)
-    ir_within("G10 lower bound of the correlation", m.hyper_ci_lower[3], 0.036644, 1, 0.15)
-    ir_within("G10 upper bound of the correlation", m.hyper_ci_upper[3], 0.98673, 1, 0.15)
+    ir_within("G10 lower bound of the correlation", m.hyper_ci_lower[3], 0.036644, 1, 0.025)
+    ir_within("G10 upper bound of the correlation", m.hyper_ci_upper[3], 0.98673, 1, 0.025)
     ir_within("G10 mean of sd(Intercept|g)", m.hyper_posterior_mean[1], 35.039, 35.039, 0.05)
     ir_within("G10 mean of sd(xc|g)", m.hyper_posterior_mean[2], 17.053, 17.053, 0.05)
 catch err
@@ -237,8 +236,8 @@ for cs in GLMM_BOUNDS do
         var m = fit("v ~ x + s(g, bs=re)", ir_data(cs[1]), cs[2], ir_binary_prior())
         for j = 1 to 2 do
             var e = cs[3][j]
-            ir_within(tag & " lower bound of coefficient " & j, m.ci_lower[j], e[1], e[3], 0.06)
-            ir_within(tag & " upper bound of coefficient " & j, m.ci_upper[j], e[2], e[3], 0.06)
+            check_posterior(tag & " lower bound of coefficient " & j, "lower", m.ci_lower[j], e[1], e[3], exact_tolerance(), guard = 0.06)
+            check_posterior(tag & " upper bound of coefficient " & j, "upper", m.ci_upper[j], e[2], e[3], exact_tolerance(), guard = 0.06)
         end
     catch err
         record_fail(tag & ": " & err.message)
@@ -263,11 +262,11 @@ try
     var st = fit("y ~ x + s(g, bs=re)", ir_data("s2"), "student", ps)
     var ks = find(st.hyper_names, "sigma(student)")
     var kn = find(st.hyper_names, "nu(student)")
-    ir_within("Student t near nu = 2, s(g, bs=re): SD of sigma", st.hyper_posterior_sd[ks], 0.0795, 0.0795, 0.08)
-    ir_within("Student t near nu = 2, s(g, bs=re): upper bound of sigma", st.hyper_ci_upper[ks], 0.6834, 0.0795, 0.3)
-    ir_within("Student t near nu = 2, s(g, bs=re): SD of nu", st.hyper_posterior_sd[kn], 0.5838, 0.5838, 0.08)
-    ir_within("Student t near nu = 2, s(g, bs=re): upper bound of nu", st.hyper_ci_upper[kn], 4.1740, 0.5838, 0.3)
-    ir_within("Student t near nu = 2, s(g, bs=re): SD of the slope", st.posterior_sd[2], 0.0920, 0.0920, 0.05)
+    check_posterior("Student t near nu = 2, s(g, bs=re): SD of sigma", "sd", st.hyper_posterior_sd[ks], 0.0795, 0.0795, default_tolerance(), guard = 0.08)
+    check_posterior("Student t near nu = 2, s(g, bs=re): upper bound of sigma", "upper", st.hyper_ci_upper[ks], 0.6834, 0.0795, default_tolerance())
+    check_posterior("Student t near nu = 2, s(g, bs=re): SD of nu", "sd", st.hyper_posterior_sd[kn], 0.5838, 0.5838, default_tolerance(), guard = 0.08)
+    check_posterior("Student t near nu = 2, s(g, bs=re): upper bound of nu", "upper", st.hyper_ci_upper[kn], 4.1740, 0.5838, default_tolerance())
+    check_posterior("Student t near nu = 2, s(g, bs=re): SD of the slope", "sd", st.posterior_sd[2], 0.0920, 0.0920, default_tolerance(), guard = 0.05)
 catch err
     record_fail("Student t near nu = 2: " & err.message)
 end

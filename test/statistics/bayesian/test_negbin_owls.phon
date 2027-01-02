@@ -19,17 +19,15 @@ start_section("BAYESIAN NEGBIN (owls)")
 
 var tol = default_tolerance()
 
-# Known gap (random slopes): the limit replaces the 0.10 posterior SD of
-# default_tolerance() for one bound. It is the coefficient needed on
-# 2026-12-23 plus 0.10, rounded up to a multiple of 0.05. The measured gap is
-# in posterior SDs of the reference.
-var tol_m5 = default_tolerance()
-tol_m5["hyper[sd(foodSatiated|nest)]_hi_k"] = 0.35    # gap -0.359 SD (2026-12-23)
+# The upper bound of sd(foodSatiated|nest) in M5 had a limit of its own, for
+# a gap of -0.359 SD measured on 2026-12-23. It is within the rule since the
+# denser sample of the hyperparameters: 0.15 SD at most over seven seeds of
+# the rule (PHON_HYPER_SEED, 2027-01-02).
 
 bayes_fit_and_check("M1", "calls ~ food * sex", d, "negbin", refs["M1"], tol)
 bayes_fit_and_check("M2", "calls ~ food + sex + (1|nest)", d, "negbin", refs["M2"], tol)
 bayes_fit_and_check("M3", "calls ~ food + sex + (1+food|nest)", d, "negbin", refs["M3"], tol)
 bayes_fit_and_check("M4", "calls ~ food + sex + arrival + (1|nest)", d, "negbin", refs["M4"], tol)
-bayes_fit_and_check("M5", "calls ~ food + sex + arrival + (1+food|nest)", d, "negbin", refs["M5"], tol_m5)
+bayes_fit_and_check("M5", "calls ~ food + sex + arrival + (1+food|nest)", d, "negbin", refs["M5"], tol)
 
 end_section()

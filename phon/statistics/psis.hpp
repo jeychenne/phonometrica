@@ -338,6 +338,16 @@ struct LooBatches
 		for (intptr_t b = 0; b < COUNT; b++) d[b] += w[b] / sw - r[b] / sr;
 	}
 
+	// Takes an observation out again: its value is then computed otherwise (with draws of its own, whose
+	// error the caller adds).
+	void remove(const double *r, const double *w)
+	{
+		double sr = 0, sw = 0;
+		for (intptr_t b = 0; b < COUNT; b++) { sr += r[b]; sw += w[b]; }
+		if (!(sr > 0) || !(sw > 0)) return;
+		for (intptr_t b = 0; b < COUNT; b++) d[b] -= w[b] / sw - r[b] / sr;
+	}
+
 	// The standard error of LOO-IC = −2 Σ_i elpd_loo_i.
 	double error() const
 	{
@@ -376,10 +386,93 @@ inline void set_loo_totals(Model &model)
 	model.se_loo = 2.0 * std::sqrt(static_cast<double>(n) * var_elpd);
 }
 
+// The sums of the weights of the S draws by batch (LooBatches): COUNT values.
+inline void loo_batch_weights(const double *log_weight, intptr_t S, double *batch_w)
+{
+	constexpr intptr_t B = LooBatches::COUNT;
+	const double inf = std::numeric_limits<double>::infinity();
+	for (intptr_t b = 0; b < B; b++) batch_w[b] = 0.0;
+	double top = log_weight ? -inf : 0.0;
+	for (intptr_t s = 0; log_weight && s < S; s++) top = std::max(top, log_weight[s]);
+	for (intptr_t s = 0; s < S; s++) batch_w[(s / 2) % B] += log_weight ? std::exp(log_weight[s] - top) : 1.0;
+}
+
+// Scratch buffers of loo_row, for S draws and a tail of M of them.
+struct LooScratch
+{
+	std::vector<double> lw, exc;
+	std::vector<intptr_t> order;
+
+	LooScratch() = default;
+	LooScratch(intptr_t S, intptr_t M) : lw((size_t) S), exc((size_t) M), order((size_t) S) {}
+};
+
+// Steps 1 to 4 for one observation, whose log-likelihood at the S draws is `row`: returns elpd_loo_i and sets pk
+// to its Pareto k. `sums` (2 · LooBatches::COUNT values, 0 on entry) receives its ratios summed by batch, in two
+// halves: draws s, s + 2·COUNT, s + 4·COUNT... go together (see compute_loo_from_loglik, and loo_batch_sums).
+// compute_loo_from_loglik calls it for every row of its matrix; a caller that cannot hold the matrix (binomial and
+// Poisson models without random effects, bayesian.cpp) computes a few rows at a time.
+//
+// `numerators`, if given (as many values as `sums`, 0 on entry), receives in the same way the products of the
+// smoothed ratios and of p(y_i | draw), whose sum is the numerator of elpd_loo_i = log(Σ_s r_is p_is / Σ_s r_is).
+// Without smoothing that product is the weight of the draw, which is what LooBatches::add takes by default; with
+// weighted draws the smoothed ratios of the tail are not the raw ones, and in a model whose observations have the
+// same tail (the draws with the largest weights) the difference adds up over the observations (bayesian.cpp).
+inline double loo_row(const double *row, intptr_t S, intptr_t M, const double *log_weight, LooScratch &scratch, double &pk,
+                      Eigen::Ref<Eigen::ArrayXd> sums, double *numerators = nullptr)
+{
+	const double inf = std::numeric_limits<double>::infinity();
+	constexpr intptr_t B = LooBatches::COUNT;
+	std::vector<double> &lw = scratch.lw, &exc = scratch.exc;
+	std::vector<intptr_t> &order = scratch.order;
+
+	// 1. Log ratios, relative to the largest.
+	pk = inf;
+	double max_lr = -inf;
+	bool impossible = false;
+	for (intptr_t s = 0; s < S; s++)
+	{
+		const double lq = log_weight ? log_weight[s] : 0.0;
+		if (lq == -inf) { lw[s] = -inf; continue; }
+		// A draw that gives the observation no probability at all.
+		if (row[s] == -inf) { impossible = true; break; }
+		lw[s] = lq - row[s];
+		max_lr = std::max(max_lr, lw[s]);
+	}
+	if (impossible || !std::isfinite(max_lr)) return -inf;
+	for (intptr_t s = 0; s < S; s++) lw[s] -= max_lr;
+
+	// 2 and 3. The tail, smoothed.
+	pk = psis_smooth_tail(lw, order, exc, M);
+
+	// 4. elpd_loo_i, from sums on the log scale.
+	double max_lw = -inf, max_v = -inf;
+	for (intptr_t s = 0; s < S; s++)
+	{
+		max_lw = std::max(max_lw, lw[s]);
+		max_v = std::max(max_v, lw[s] + row[s]);
+	}
+	double sum_v = 0;
+	for (intptr_t s = 0; s < S; s += 2 * B)
+	{
+		const intptr_t K = std::min(2 * B, S - s);
+		const Eigen::Map<const Eigen::ArrayXd> l(lw.data() + s, K), r(row + s, K);
+		sums.head(K) += (l - max_lw).exp();
+		sum_v += (l + r - max_v).exp().sum();
+		if (numerators) Eigen::Map<Eigen::ArrayXd>(numerators, K) += (l + r - max_v).exp();
+	}
+	return (max_v + std::log(sum_v)) - (max_lw + std::log(sums.sum()));
+}
+
+// The sums of loo_row by batch: COUNT values, for LooBatches.
+inline void loo_batch_sums(const Eigen::Ref<const Eigen::ArrayXd> &sums, double *r)
+{
+	for (intptr_t b = 0; b < LooBatches::COUNT; b++) r[b] = sums[2 * b] + sums[2 * b + 1];
+}
+
 inline void compute_loo_from_loglik(Model &model, const std::vector<double> &loglik_matrix,
                                      intptr_t n, intptr_t S, const double *log_weight = nullptr, int threads = 1)
 {
-	const double inf = std::numeric_limits<double>::infinity();
 	const intptr_t M = psis_tail_length(S);
 	if (S <= M || n < 1) return;   // leave the LOO fields as NaN
 
@@ -387,18 +480,7 @@ inline void compute_loo_from_loglik(Model &model, const std::vector<double> &log
 	std::vector<double> pk(n);
 
 	// Scratch buffers (one set per thread, reused across observations).
-	struct Scratch
-	{
-		std::vector<double> lw, exc;
-		std::vector<intptr_t> order;
-	};
-	std::vector<Scratch> scratch((size_t) for_each_index_lanes(threads, n));
-	for (auto &b : scratch)
-	{
-		b.lw.resize((size_t) S);
-		b.exc.resize((size_t) M);
-		b.order.resize((size_t) S);
-	}
+	std::vector<LooScratch> scratch((size_t) for_each_index_lanes(threads, n), LooScratch(S, M));
 
 	// The draws of each batch, two by two (antithetic draws follow each other).
 	LooBatches batches;
@@ -406,62 +488,15 @@ inline void compute_loo_from_loglik(Model &model, const std::vector<double> &log
 	double batch_w[B] = {};
 	Eigen::ArrayXXd batch_r(2 * B, n);   // the ratios of each observation, summed by batch (two halves)
 	batch_r.setZero();
-	{
-		double top = log_weight ? -inf : 0.0;
-		for (intptr_t s = 0; log_weight && s < S; s++) top = std::max(top, log_weight[s]);
-		for (intptr_t s = 0; s < S; s++) batch_w[(s / 2) % B] += log_weight ? std::exp(log_weight[s] - top) : 1.0;
-	}
+	loo_batch_weights(log_weight, S, batch_w);
 
 	for_each_index_on(threads, n, [&](int lane, intptr_t i) {
-		std::vector<double> &lw = scratch[(size_t) lane].lw, &exc = scratch[(size_t) lane].exc;
-		std::vector<intptr_t> &order = scratch[(size_t) lane].order;
-		const double *row = loglik_matrix.data() + i * S;
-
-		// 1. Log ratios, relative to the largest.
-		pk[i] = inf;
-		double max_lr = -inf;
-		bool impossible = false;
-		for (intptr_t s = 0; s < S; s++)
-		{
-			const double lq = log_weight ? log_weight[s] : 0.0;
-			if (lq == -inf) { lw[s] = -inf; continue; }
-			// A draw that gives the observation no probability at all.
-			if (row[s] == -inf) { impossible = true; break; }
-			lw[s] = lq - row[s];
-			max_lr = std::max(max_lr, lw[s]);
-		}
-		if (impossible || !std::isfinite(max_lr))
-		{
-			elpd_loo[i] = -inf;
-			return;
-		}
-		for (intptr_t s = 0; s < S; s++) lw[s] -= max_lr;
-
-		// 2 and 3. The tail, smoothed.
-		pk[i] = psis_smooth_tail(lw, order, exc, M);
-
-		// 4. elpd_loo_i, from sums on the log scale.
-		double max_lw = -inf, max_v = -inf;
-		for (intptr_t s = 0; s < S; s++)
-		{
-			max_lw = std::max(max_lw, lw[s]);
-			max_v = std::max(max_v, lw[s] + row[s]);
-		}
-		double sum_v = 0;
-		auto sums = batch_r.col(i);   // draws s, s + 2B, s + 4B... go to the same batch
-		for (intptr_t s = 0; s < S; s += 2 * B)
-		{
-			const intptr_t K = std::min(2 * B, S - s);
-			const Eigen::Map<const Eigen::ArrayXd> l(lw.data() + s, K), r(row + s, K);
-			sums.head(K) += (l - max_lw).exp();
-			sum_v += (l + r - max_v).exp().sum();
-		}
-		elpd_loo[i] = (max_v + std::log(sum_v)) - (max_lw + std::log(sums.sum()));
+		elpd_loo[i] = loo_row(loglik_matrix.data() + i * S, S, M, log_weight, scratch[(size_t) lane], pk[i], batch_r.col(i));
 	});
 	for (intptr_t i = 0; i < n; i++)
 	{
 		double r[B];
-		for (intptr_t b = 0; b < B; b++) r[b] = batch_r(2 * b, i) + batch_r(2 * b + 1, i);
+		loo_batch_sums(batch_r.col(i), r);
 		batches.add(r, batch_w);   // without effect for an observation whose sums are 0
 	}
 

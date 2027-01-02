@@ -21,11 +21,7 @@
 import stat_assert
 
 function expect_true(label as String, ok as Boolean)
-    if ok then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, ok)
 end
 
 # The 5 %, 50 % and 95 % quantiles of an array.

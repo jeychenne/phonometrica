@@ -26,10 +26,12 @@
 # With three SDs, the hyperparameters are themselves sampled. In bin_three the
 # sample of the default seed is worth 350 points and that of the others about
 # 560: over 12 seeds, the error of LOO-IC is +0.30 with a standard deviation
-# of 0.15. Hence a wider tolerance for this model.
+# of 0.15. Hence a wider limit for this model, within
+# the target of the suite (1, plus 4 Monte Carlo errors: 2.9 for LOO-IC here).
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var LS_REF = load_reference(resolve_sibling("reference_loo_several.json"))["models"]
 var LS_TOL = 0.8
@@ -65,13 +67,13 @@ function loo_several_check(name as String)
     end
     var rf = LS_REF[name]
     var m = fit(rf["formula"], load(resolve_data_path("loo_several/" & name & ".tsv")), rf["family"], loo_several_prior())
-    check(name & ": LOO-IC", m.loo_ic, rf["loo_ic"], 0, tolerance)
-    check(name & ": WAIC", m.waic, rf["waic"], 0, tolerance)
+    check_criterion(name & ": LOO-IC", m, "loo", rf["loo_ic"], rf["loo_ic_mcse"], guard = tolerance)
+    check_criterion(name & ": WAIC", m, "waic", rf["waic"], rf["waic_mcse"], guard = tolerance)
     check(name & ": share of Pareto k above the threshold", loo_several_above(m), 0, 0, 0.005)
     for i, h in m.hyper_names do
         if contains(rf["hyper"], h) then
             var post = rf["hyper"][h]
-            check(name & ": " & h & ", in posterior SDs", (m.hyper_posterior_mean[i] - post["mean"]) / post["sd"], 0, 0, 0.08)
+            check_posterior(name & ": mean of " & h, "mean", m.hyper_posterior_mean[i], post["mean"], post["sd"], default_tolerance(), guard = 0.08)
         end
     end
     return m
@@ -84,6 +86,6 @@ end
 
 # Nested terms: the log marginal likelihood has a reference by quadrature.
 var ls_nested = loo_several_check("bin_nested")
-check("bin_nested: log marginal likelihood", ls_nested.log_marginal, LS_REF["bin_nested"]["log_marginal"], 0, 0.05)
+check_log_marginal("bin_nested: log marginal likelihood", ls_nested.log_marginal, LS_REF["bin_nested"]["log_marginal"], guard = 0.05)
 check("bin_nested: Monte Carlo error that the draws add to it", ls_nested.log_marginal_se, 0.004, 0, 0.003)
 end_section()

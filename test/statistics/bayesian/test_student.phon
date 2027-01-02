@@ -17,7 +17,7 @@
 # ∫ p(y|u) p(u) du under a heavy-tailed likelihood. It grows with the
 # complexity of the random effects (crossed intercepts on M2, a by-subject
 # slope as well on M3 and M4).
-# Only the summaries listed below have a limit of their own; every other
+# Only the summaries listed below have a guard of their own; every other
 # one follows default_tolerance().
 # =====================================================================
 
@@ -33,31 +33,33 @@ var d = load(DATA)
 
 start_section("BAYESIAN STUDENT-T")
 
-# Known gaps: Laplace bias in ν (see the header). Each limit replaces the
-# 0.10 posterior SD of default_tolerance() for one summary; the Monte Carlo
-# term stays. It is the coefficient needed on 2026-12-23 plus 0.05 (0.10 for
+# Known gaps: Laplace bias in ν (see the header). Each value is a guard: it
+# replaces the 0.10 posterior SD of default_tolerance(), which remains the
+# target, for one summary; the Monte Carlo term stays. It is the coefficient needed on 2026-12-23 plus 0.05 (0.10 for
 # a bound), rounded up to a multiple of 0.05. The measured gaps are in
 # posterior SDs of the reference. Those marked "mean of 8 seeds" are averages
 # over the seeds of the integration rule (PHON_HYPER_SEED), whose noise on a
 # bound was up to 0.15 SD when the limits were set: a single seed had given a
 # gap that was too small.
-function student_tolerance()
-    var t = default_tolerance()
-    t["pwaic_abs"] = 8.0    # known ~6-unit undercount
-    return t
-end
+var tol = default_tolerance()
 
-var tol = student_tolerance()
-
-var tol_m2 = student_tolerance()
-tol_m2["hyper[sd(Intercept|Mot)]_hi_k"] = 0.30    # gap 0.323 SD (2026-12-23)
+# Two bounds of M2 had a guard as well, for gaps of 0.323 SD (upper bound of
+# the SD of the words) and 0.285 SD (lower bound of nu) measured on 2026-12-23;
+# they are within the rule on 2027-01-02, by 0.19 and 0.21 SD at most over
+# seven seeds.
+var tol_m2 = default_tolerance()
+tol_m2["waic_guard"] = 2.5                        # gap 1.92 (2027-01-02)
 tol_m2["hyper[sigma(student)]_mean_k"] = 0.20     # gap 0.205 SD (2026-12-23)
 tol_m2["hyper[sigma(student)]_hi_k"] = 0.35      # gap 0.205 SD (mean of 8 seeds, 2026-12-23)
 tol_m2["hyper[nu(student)]_mean_k"] = 0.20        # gap 0.217 SD (2026-12-23)
-tol_m2["hyper[nu(student)]_lo_k"] = 0.25          # gap 0.285 SD (2026-12-23)
 tol_m2["hyper[nu(student)]_hi_k"] = 0.55          # gap 0.409 SD (mean of 8 seeds, 2026-12-23)
 
-var tol_m3 = student_tolerance()
+var tol_m3 = default_tolerance()
+# LOO-IC and WAIC are 5 to 7 above those of brms on M3 and M4, as p_LOO and
+# p_WAIC are below. Until 2027-01-02, they were compared within 1.5 times
+# their sampling error across the observations, about 100.
+tol_m3["loo_guard"] = 8.0                             # gap 5.51 (2027-01-02)
+tol_m3["waic_guard"] = 8.0                            # gap 6.25 (2027-01-02)
 tol_m3["hyper[sd(Intercept|Sujet)]_mean_k"] = 0.20    # gap -0.194 SD (2026-12-23)
 tol_m3["hyper[sd(Voyelleɑ|Sujet)]_mean_k"] = 0.40     # gap -0.398 SD (2026-12-23)
 tol_m3["hyper[sd(Voyelleɑ|Sujet)]_lo_k"] = 0.50       # gap -0.384 SD (mean of 8 seeds, 2026-12-23)
@@ -71,7 +73,9 @@ tol_m3["hyper[nu(student)]_hi_k"] = 0.95              # gap 0.950 SD (2026-12-23
 
 # The reference's own upper bound of ν on M4 has a Monte Carlo error of 0.05
 # (0.05 SD), and its four chains alone give 7.50 to 7.76 (fix batch 16).
-var tol_m4 = student_tolerance()
+var tol_m4 = default_tolerance()
+tol_m4["loo_guard"] = 8.0                            # gap 5.95 (2027-01-02)
+tol_m4["waic_guard"] = 8.0                           # gap 6.63 (2027-01-02)
 tol_m4["hyper[sd(Voyelleɑ|Sujet)]_mean_k"] = 0.40    # gap -0.373 SD (2026-12-23)
 tol_m4["hyper[sd(Voyelleɑ|Sujet)]_lo_k"] = 0.50      # gap -0.515 SD (2026-12-23)
 tol_m4["hyper[sd(Voyelleɑ|Sujet)]_hi_k"] = 0.30      # gap -0.328 SD (2026-12-23)

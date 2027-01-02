@@ -18,6 +18,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var OUTLIERS_REF = load_reference(resolve_sibling("reference_loo_outliers.json"))["models"]
 
@@ -35,8 +36,8 @@ function outliers_fit(name as String, formula as String)
     return fit(formula, load(resolve_data_path("loo_outliers/" & name & ".tsv")), outliers_prior())
 end
 
-function outliers_check(tag as String, m as Model, expected as Number, tolerance as Number)
-    check(tag & ": LOO-IC", m.loo_ic, expected, 0.0, tolerance)
+function outliers_check(tag as String, m as Model, expected as Number, expected_mcse as Number, tolerance as Number)
+    check_criterion(tag & ": LOO-IC", m, "loo", expected, expected_mcse, guard = tolerance)
     check_int(tag & ": Pareto k", len(m.pareto_k), 0)
     check_int(tag & ": one flag per observation", len(m.loo_flagged), m.nobs)
     check(tag & ": observations flagged", sum(m.loo_flagged), 0.0, 0.0, 0.0)
@@ -50,9 +51,9 @@ start_section("BAYESIAN GAUSSIAN MIXED MODELS AND GAMS: LOO-IC WITH OUTLIERS")
 for name in ["none", "one_10sd", "one_20sd", "five", "few_rows", "own_level"] do
     var rf = OUTLIERS_REF[name]
     var mixed = outliers_fit(name, rf["formula"])
-    outliers_check(name, mixed, rf["loo_ic"], 0.05)
+    outliers_check(name, mixed, rf["loo_ic"], rf["loo_ic_mcse"], 0.05)
     check(name & ": Monte Carlo error", mixed.mcse_loo, 0.0, 0.0, 0.0)
-    outliers_check(name & ", GAM", outliers_fit(name, "y ~ x + z + s(g, bs=re)"), rf["loo_ic"], 0.4)
+    outliers_check(name & ", GAM", outliers_fit(name, "y ~ x + z + s(g, bs=re)"), rf["loo_ic"], rf["loo_ic_mcse"], 0.4)
     # The plain model, whose LOO-IC is exact: the difference that compare() displays
     var plain = outliers_fit(name, "y ~ x + z")
     check(name & ": mixed minus plain model", mixed.loo_ic - plain.loo_ic, rf["loo_ic"] - rf["plain_loo_ic"], 0.0, 0.05)
@@ -61,9 +62,9 @@ end
 # More hyperparameters: sampled values, whose Monte Carlo error is 0.3 to 0.4
 for name in ["slope", "crossed"] do
     var rf = OUTLIERS_REF[name]
-    outliers_check(name, outliers_fit(name, rf["formula"]), rf["loo_ic"], 0.5)
+    outliers_check(name, outliers_fit(name, rf["formula"]), rf["loo_ic"], rf["loo_ic_mcse"], 0.5)
 end
-outliers_check("crossed, GAM", outliers_fit("crossed", "y ~ x + z + s(g, bs=re) + s(it, bs=re)"), OUTLIERS_REF["crossed"]["loo_ic"], 0.5)
+outliers_check("crossed, GAM", outliers_fit("crossed", "y ~ x + z + s(g, bs=re) + s(it, bs=re)"), OUTLIERS_REF["crossed"]["loo_ic"], OUTLIERS_REF["crossed"]["loo_ic_mcse"], 0.5)
 
 # A GAM on 5,000 rows with 100 levels: LOO-IC and WAIC came from 1,000 draws
 # above 4,000,000,000 operations (it takes 13,000,000,000). The mixed model
@@ -84,7 +85,7 @@ add_column(large, levels, "level")
 add_column(large, response, "response")
 var large_mixed = fit("response ~ (1 | level)", large, outliers_prior())
 var large_gam = fit("response ~ s(level, bs=re)", large, outliers_prior())
-outliers_check("GAM on 5,000 rows", large_gam, large_mixed.loo_ic, 0.1)
-check("GAM on 5,000 rows: WAIC", large_gam.waic, large_mixed.waic, 0.0, 0.1)
+outliers_check("GAM on 5,000 rows", large_gam, large_mixed.loo_ic, large_mixed.mcse_loo, 0.1)
+check_criterion("GAM on 5,000 rows: WAIC", large_gam, "waic", large_mixed.waic, null, guard = 0.1)
 
 end_section()

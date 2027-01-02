@@ -21,17 +21,27 @@ import stat_assert
 #   inla_tolerance()     references of R-INLA (bayesian/inla/);
 #   exact_tolerance()    exact references: no error.
 #
-# The limits on WAIC, LOO-IC, p_WAIC, p_LOO, pd and Pareto k are absolute
-# (criteria_tolerance()).
+# LOO-IC and WAIC follow a rule of their own (ic_target()). The limits on
+# p_WAIC, p_LOO, pd and Pareto k are absolute (criteria_tolerance()).
+#
+# These rules are the targets of the suite. A gap measured beyond a target
+# has a guard of its own, for one summary of one model (param_tol(),
+# tol["loo_guard"] and tol["waic_guard"]): the run reports it as a known gap,
+# and fails beyond the guard only.
 # --------------------------------------------------------------------
+
+# The difference allowed on a log marginal likelihood: 10 % of a Bayes factor.
+const LOG_MARGINAL_TARGET = 0.1
+
+# The difference allowed on LOO-IC and WAIC, the number of Monte Carlo
+# standard errors added to it, and the most that the sum can reach.
+const IC_TARGET = 1.0
+const IC_MC_MULT = 4.0
+const IC_TARGET_MOST = 4.0
 
 function criteria_tolerance()
     var t = {}
     t["pd_abs"] = 0.05
-    t["waic_abs"] = 4.0
-    t["waic_se_mult"] = 1.5
-    t["loo_abs"] = 4.0
-    t["loo_se_mult"] = 1.5
     t["pwaic_abs"] = 4.0
     t["pwaic_rel"] = 0.20
     t["ploo_abs"] = 4.0
@@ -56,10 +66,10 @@ end
 # errors of each summary, in posterior SDs (2026-12-23). The same rule, with
 # the stored Monte Carlo errors, is in export_r/check_export_bayes.R (RULE).
 #
-# A parameter with a known gap has a limit of its own, for one summary:
-# tol["hyper[<name>]_mean_k"], or tol["coef[<name>]_mean_k"] for a
-# coefficient, with the name used in the reference (also sd_k, lo_k and
-# hi_k). See param_tol().
+# A parameter with a known gap has a guard of its own, for one summary, which
+# replaces the *_k: tol["hyper[<name>]_mean_k"], or tol["coef[<name>]_mean_k"]
+# for a coefficient, with the name used in the reference (also sd_k, lo_k and
+# hi_k). The target remains that of the rule. See param_tol().
 # --------------------------------------------------------------------
 
 function default_tolerance()
@@ -84,7 +94,7 @@ function exact_tolerance()
     t["mean_mc"] = 0.0
     t["sd_mc"] = 0.0
     t["ci_mc"] = 0.0
-    t["waic_abs"] = 0.1
+    t["waic_guard"] = 0.1
     t["pwaic_abs"] = 0.05
     t["pwaic_rel"] = 0.001
     return t
@@ -95,8 +105,7 @@ end
 # SDs need no allowance; its bounds do, because R-INLA (default settings)
 # gives symmetric intervals for the coefficients of models without random
 # effects. In the logistic model G1 its bounds are up to 0.20 SD from the
-# exact ones, and the engine's up to 0.04 (2026-12-26). The criteria carry no
-# Monte Carlo error.
+# exact ones, and the engine's up to 0.04 (2026-12-26).
 # --------------------------------------------------------------------
 
 function inla_tolerance()
@@ -104,7 +113,6 @@ function inla_tolerance()
     t["mean_mc"] = 0.0
     t["sd_mc"] = 0.0
     t["ci_mc"] = 0.15
-    t["waic_abs"] = 2.0
     t["pwaic_abs"] = 1.0
     t["pwaic_rel"] = 0.05
     return t
@@ -128,10 +136,11 @@ function scale_tolerance(rel as Number, atol as Number, ref_scale as Number)
 end
 
 # --------------------------------------------------------------------
-# param_tol: a value of default_tolerance(), with a per-parameter override.
-# `kind` is "coef" or "hyper". tol["hyper[<name>]_<key>"] (for example
-# tol["hyper[nu(student)]_mean_k"]) wins over tol["<key>"], so that a known
-# gap is allowed for one summary of one parameter only.
+# param_tol: the guard of one summary of one parameter, tol["<key>"] unless
+# a known gap has its own. `kind` is "coef" or "hyper":
+# tol["hyper[<name>]_<key>"] (for example tol["hyper[nu(student)]_mean_k"])
+# wins over tol["<key>"], so that a known gap is allowed for one summary of
+# one parameter only.
 # --------------------------------------------------------------------
 
 function param_tol(tol as Object, kind as String, name as String, key as String)
@@ -147,35 +156,91 @@ end
 # computed against an explicit ref_scale: the information criteria and pd.
 # --------------------------------------------------------------------
 
-function check_within(label as String, actual as Number, expected as Number, ref_scale as Number, rel as Number, atol as Number)
-    var tol = scale_tolerance(rel, atol, ref_scale)
-    var diff = abs(actual - expected)
-    if at_most(diff, tol) then
-        record_pass()
-    else
-        record_fail("{label}: got {actual}, expected {expected} (|d|={diff}, tol={tol})")
-    end
+function check_within(label as String, actual as Number, expected as Number, ref_scale as Number, rel as Number, atol as Number, kind = "value")
+    var limit = scale_tolerance(rel, atol, ref_scale)
+    record_check(label, kind, actual, expected, 0.0, limit, limit)
 end
 
 # --------------------------------------------------------------------
-# check_summary: one posterior summary of one parameter, by the rule of
-# `tol`. `kind` is "coef" or "hyper", `summary` is "mean", "sd", "lo" or "hi".
+# LOO-IC and WAIC. The target is a numerical error: IC_TARGET, plus IC_MC_MULT
+# times the Monte Carlo standard errors of the engine (model.mcse_loo) and of
+# the reference combined, on the scale of LOO-IC. The sampling error of the
+# criterion across the observations (se_loo, about 100 for M4 of
+# test_real_schwa) has no part in it: it says how well the data determine the
+# score, not how well the score is calculated.
+#
+# mcse_loo is that of LOO-IC; it also serves for WAIC, calculated from the
+# same draws. The engine can overstate it by far: 5.3 for M4 of
+# test_real_schwa, whose LOO-IC is within 0.1 of brms', and 2 to 62 for the
+# same model with other names of the levels (2027-01-02). The target
+# is therefore limited to IC_TARGET_MOST: otherwise an error of 14 would have
+# passed there, and the rule would be the looser, the worse the engine's own
+# estimate of its error.
+# --------------------------------------------------------------------
+
+function ic_target(model as Object, reference_mcse as Number)
+    var v = 0.0
+    for e in [model.mcse_loo, reference_mcse] do
+        if e != null and e < inf then
+            v += e * e
+        end
+    end
+    return min(IC_TARGET + IC_MC_MULT * sqrt(v), IC_TARGET_MOST)
+end
+
+# `kind` is "loo" or "waic", reference_mcse the Monte Carlo error of the
+# reference, or null. `guard` is the limit beyond which the run fails. By
+# default, it is the target.
+function check_criterion(label as String, model as Object, kind as String, expected as Number, reference_mcse as Number, guard = null, note = "")
+    var actual = if kind == "loo" then model.loo_ic else model.waic end
+    var target = ic_target(model, reference_mcse)
+    record_check(label, kind, actual, expected, 0.0, target, if guard == null then target else guard end, note = note)
+end
+
+# --------------------------------------------------------------------
+# check_summary: one posterior summary of one parameter. The target is the
+# rule of `tol`, the guard that of param_tol(). `kind` is "coef" or "hyper",
+# `summary` is "mean", "sd", "lo" or "hi".
 # --------------------------------------------------------------------
 
 function check_summary(label as String, actual as Number, expected as Number, sd_ref as Number, kind as String, name as String, summary as String, tol as Object)
-    var mc_key = summary & "_mc"
-    if summary == "lo" or summary == "hi" then
-        mc_key = "ci_mc"
+    var quantity = summary
+    if summary == "lo" then
+        quantity = "lower"
+    elsif summary == "hi" then
+        quantity = "upper"
     end
-    var k = param_tol(tol, kind, name, summary & "_k")
-    var limit = (k + tol[mc_key]) * sd_ref
-    var diff = abs(actual - expected)
-    if at_most(diff, limit) then
-        record_pass()
-    else
-        var in_sd = diff / sd_ref
-        record_fail("{label}: got {actual}, expected {expected} (|d|={diff}, {in_sd} posterior SD; tol={limit})")
+    var mc = summary_rule(quantity, tol)[2]
+    check_posterior(label, quantity, actual, expected, sd_ref, tol, guard = param_tol(tol, kind, name, summary & "_k") + mc, note = get(tol, "note", ""))
+end
+
+# The difference allowed to the engine and the error of the reference for a
+# posterior summary: "mean", "sd", "lower" or "upper".
+function summary_rule(quantity as String, tol as Object)
+    if quantity == "lower" then
+        return [tol["lo_k"], tol["ci_mc"]]
+    elsif quantity == "upper" then
+        return [tol["hi_k"], tol["ci_mc"]]
     end
+    return [tol[quantity & "_k"], tol[quantity & "_mc"]]
+end
+
+# The same for the tests that have their own references. `tol` is the table of
+# the rule (default_tolerance() for Stan, exact_tolerance()...). `guard`, in
+# units of sd_ref, is the limit beyond which the run fails; by default, it is
+# the target.
+function check_posterior(label as String, quantity as String, actual as Number, expected as Number, sd_ref as Number, tol as Object, guard = null, note = "", spread = false)
+    var rule = summary_rule(quantity, tol)
+    var target = rule[1] + rule[2]
+    check_in_units(label, actual, expected, sd_ref, target, kind = quantity, guard = guard, note = note, spread = spread)
+end
+
+# --------------------------------------------------------------------
+# check_log_marginal: a log marginal likelihood against a reference.
+# --------------------------------------------------------------------
+
+function check_log_marginal(label as String, actual as Number, expected as Number, guard = null, note = "")
+    record_check(label, "log_marginal", actual, expected, 0.0, LOG_MARGINAL_TARGET, if guard == null then LOG_MARGINAL_TARGET else guard end, note = note)
 end
 
 # --------------------------------------------------------------------
@@ -196,46 +261,33 @@ function bayes_check_fit(tag as String, model as Object, reference as Object, to
 
     check_int(tag & " nobs", model.nobs, fit_ref["nobs"])
 
-    # WAIC.
-    if contains(fit_ref, "waic") and fit_ref["waic"] != null then
-        var se_w = 0.0
-        if contains(fit_ref, "se_waic") and fit_ref["se_waic"] != null then
-            se_w = fit_ref["se_waic"]
+    # LOO-IC and WAIC: tol["loo_guard"] and tol["waic_guard"] are limits of their
+    # own, tighter than the target (exact references) or wider (known gaps).
+    # tol["note"] is shown with the known gaps of the model.
+    for kind in ["waic", "loo"] do
+        var key = if kind == "loo" then "loo_ic" else "waic" end
+        if get(fit_ref, key, null) != null then
+            var name = if kind == "loo" then "LOO-IC" else "WAIC" end
+            var mcse = get(fit_ref, key & "_mcse", get(fit_ref, "loo_ic_mcse", null))
+            check_criterion(tag & " " & name, model, kind, fit_ref[key], mcse, guard = get(tol, kind & "_guard", null), note = get(tol, "note", ""))
         end
-        var atol_w = tol["waic_abs"]
-        if tol["waic_se_mult"] * se_w > atol_w then
-            atol_w = tol["waic_se_mult"] * se_w
-        end
-        check_within(tag & " WAIC", model.waic, fit_ref["waic"], 1.0, 0.0, atol_w)
-    end
-
-    # LOO-IC.
-    if contains(fit_ref, "loo_ic") and fit_ref["loo_ic"] != null then
-        var se_l = 0.0
-        if contains(fit_ref, "se_loo") and fit_ref["se_loo"] != null then
-            se_l = fit_ref["se_loo"]
-        end
-        var atol_l = tol["loo_abs"]
-        if tol["loo_se_mult"] * se_l > atol_l then
-            atol_l = tol["loo_se_mult"] * se_l
-        end
-        check_within(tag & " LOO-IC", model.loo_ic, fit_ref["loo_ic"], 1.0, 0.0, atol_l)
     end
 
     if contains(fit_ref, "p_waic") and fit_ref["p_waic"] != null then
-        check_within(tag & " p_WAIC", model.p_waic, fit_ref["p_waic"], fit_ref["p_waic"], tol["pwaic_rel"], tol["pwaic_abs"])
+        var target = scale_tolerance(tol["pwaic_rel"], tol["pwaic_abs"], fit_ref["p_waic"])
+        record_check(tag & " p_WAIC", "p_waic", model.p_waic, fit_ref["p_waic"], 0.0, target, max(target, get(tol, "pwaic_guard", 0.0)), note = get(tol, "note", ""))
     end
     if contains(fit_ref, "p_loo") and fit_ref["p_loo"] != null then
-        check_within(tag & " p_LOO", model.p_loo, fit_ref["p_loo"], fit_ref["p_loo"], tol["ploo_rel"], tol["ploo_abs"])
+        check_within(tag & " p_LOO", model.p_loo, fit_ref["p_loo"], fit_ref["p_loo"], tol["ploo_rel"], tol["ploo_abs"], kind = "p_loo")
     end
     if contains(fit_ref, "max_pareto_k") and fit_ref["max_pareto_k"] != null then
         if len(model.pareto_k) > 0 and contains(model.formula, "|") then
             # Mixed models whose criteria come from weighted draws (GroupPass::sample): the random effects are
             # integrated over, so that the k are not those of brms, which are higher.
             check_within(tag & " one Pareto k per observation", len(model.pareto_k), model.nobs, 1.0, 0.0, 0.0)
-            check_within(tag & " largest Pareto k", max(max(model.pareto_k), 0), 0, 1.0, 0.0, model.pareto_k_threshold)
+            check_within(tag & " largest Pareto k", max(max(model.pareto_k), 0), 0, 1.0, 0.0, model.pareto_k_threshold, kind = "pareto_k")
         elsif len(model.pareto_k) > 0 then
-            check_within(tag & " largest Pareto k", max(model.pareto_k), fit_ref["max_pareto_k"], 1.0, 0.0, tol["pareto_abs"])
+            check_within(tag & " largest Pareto k", max(model.pareto_k), fit_ref["max_pareto_k"], 1.0, 0.0, tol["pareto_abs"], kind = "pareto_k")
         else
             # Fix batch 25: mixed models of the Gaussian, binomial, Poisson and negative binomial families compute WAIC
             # and LOO without draws and have no Pareto k; their flagged observations (one value per observation) take
@@ -290,7 +342,7 @@ function bayes_check_fit(tag as String, model as Object, reference as Object, to
                 check_summary(tag & " ci_hi[" & r_name & "]", hi_act, hi_exp, s_exp, "coef", r_name, "hi", tol)
             end
             if pd_act_i != null then
-                check_within(tag & " pd[" & r_name & "]", pd_act_i, pd_exp, 1.0, 0.0, tol["pd_abs"])
+                check_within(tag & " pd[" & r_name & "]", pd_act_i, pd_exp, 1.0, 0.0, tol["pd_abs"], kind = "pd")
             end
         end
     end

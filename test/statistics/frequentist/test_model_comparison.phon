@@ -27,11 +27,7 @@ function is_nan(x)
 end
 
 function expect_true(label as String, ok as Boolean)
-    if ok then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, ok)
 end
 
 # The comparison of two models has this status ("tested" for a test), and a

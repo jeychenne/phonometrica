@@ -17,7 +17,7 @@
 #     (The tolerances were set when the engine integrated over theta with
 #     a central composite design, whose error dominated these gaps; since
 #     fix batch 21 it uses a lattice, and test_integration_rule.phon tests
-#     the integration itself more tightly: see CCD_SD_TOL.)
+#     the integration itself more tightly.)
 #  2. The same models written s(g, bs=re) (a GAM, integrated over its
 #     hyperparameters with a finer rule): the same log marginal likelihood
 #     and the same mode.
@@ -33,6 +33,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var MP_REF = load_reference(resolve_sibling("reference_mixed_posterior.json"))["models"]
 
@@ -42,20 +43,11 @@ end
 
 # |a - b| <= tol * scale
 function mp_within(label as String, a as Number, b as Number, scale as Number, tol as Number)
-    var diff = abs(a - b)
-    if diff <= tol * scale then
-        record_pass()
-    else
-        record_fail(label & ": got " & to_string(a) & ", expected " & to_string(b) & " (difference " & to_string(diff / scale) & " of the scale " & to_string(scale) & ", tolerance " & to_string(tol) & ")")
-    end
+    check_in_units(label, a, b, scale, tol)
 end
 
 function mp_true(label as String, ok as Boolean)
-    if ok then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, ok)
 end
 
 function mp_hyper(m as Object, name as String)
@@ -79,9 +71,8 @@ var MODE_TOL = 1e-5
 # central composite design over theta (two hyperparameters: 9 points) was
 # the error. Measured with fix batch 18: 1.002 to 1.076 of exact (6 to 40
 # speakers); the old target (beta at its conditional mode) gave 0.66 to
-# 0.88 on the models with between-speaker predictors. Tolerance 0.10 (left
-# as it was with the lattice of fix batch 21).
-var CCD_SD_TOL = 0.10
+# 0.88 on the models with between-speaker predictors. Since fix batch 21
+# (lattice): within 0.05 %. Limit: the rule of the suite, 0.10.
 # Posterior means: measured within 0.011 exact SD. Tolerance 0.05.
 var MEAN_TOL = 0.05
 # Posterior mean of sd(g): measured 1.015 to 1.063 of exact (before: 0.63
@@ -96,7 +87,7 @@ var SDG_TOL = 0.10
 # only checked to be near its Laplace approximation (measured 0.32 above).
 var LM_EXACT_TOL = 2e-3
 
-function mp_gauss(tag as String, data as Object, sdg_tol as Number, lm_tol as Number)
+function mp_gauss(tag as String, data as Object, lm_tol as Number)
     var rf = MP_REF[tag]
     var m = fit(rf["formula"], data, "gaussian", Prior())
     var sds = coerce_to_list(rf["mode_sd"])
@@ -106,7 +97,7 @@ function mp_gauss(tag as String, data as Object, sdg_tol as Number, lm_tol as Nu
     end
     mp_within(tag & ": mode of sd(residual)", m.ranef_sd[ng + 1], rf["mode_sigma"], rf["mode_sigma"], MODE_TOL)
     if contains(rf, "log_marginal") then
-        mp_within(tag & ": log marginal likelihood against the exact one", m.log_marginal, rf["log_marginal"], 1, lm_tol)
+        check_log_marginal(tag & ": log marginal likelihood against the exact one", m.log_marginal, rf["log_marginal"], guard = lm_tol)
     else
         mp_within(tag & ": log marginal likelihood near its Laplace approximation", m.log_marginal, rf["laplace_log_marginal"], 1, 0.5)
     end
@@ -115,35 +106,36 @@ function mp_gauss(tag as String, data as Object, sdg_tol as Number, lm_tol as Nu
     end
     if contains(rf, "sd") then
         for j = 1 to len(m.posterior_mean) do
-            mp_within(tag & ": posterior mean of " & m.coef_names[j], m.posterior_mean[j], rf["mean"][j], rf["sd"][j], MEAN_TOL)
-            mp_within(tag & ": posterior SD of " & m.coef_names[j] & " / exact", m.posterior_sd[j] / rf["sd"][j], 1, 1, CCD_SD_TOL)
+            check_posterior(tag & ": posterior mean of " & m.coef_names[j], "mean", m.posterior_mean[j], rf["mean"][j], rf["sd"][j], exact_tolerance(), guard = MEAN_TOL)
+            check_posterior(tag & ": posterior SD of " & m.coef_names[j], "sd", m.posterior_sd[j], rf["sd"][j], rf["sd"][j], exact_tolerance())
         end
         var k = mp_hyper(m, "sd(Intercept|g)")
-        mp_within(tag & ": posterior mean of sd(g) / exact", m.hyper_posterior_mean[k] / rf["sd_g_mean"], 1, 1, sdg_tol)
+        mp_within(tag & ": posterior mean of sd(g) / exact", m.hyper_posterior_mean[k] / rf["sd_g_mean"], 1, 1, SDG_TOL)
     end
     return m
 end
 
 var g6b_data = mp_data("g6_between")
-var g6b = mp_gauss("g6_between", g6b_data, SDG_TOL, LM_EXACT_TOL)
+var g6b = mp_gauss("g6_between", g6b_data, LM_EXACT_TOL)
 var g6f_data = mp_data("g6_far")
-var g6f = mp_gauss("g6_far", g6f_data, SDG_TOL, LM_EXACT_TOL)
+var g6f = mp_gauss("g6_far", g6f_data, LM_EXACT_TOL)
 var g12_data = mp_data("g12_between")
-var g12 = mp_gauss("g12_between", g12_data, SDG_TOL, LM_EXACT_TOL)
-mp_gauss("g40", mp_data("g40"), SDG_TOL, LM_EXACT_TOL)
-mp_gauss("crossed", mp_data("crossed"), SDG_TOL, LM_EXACT_TOL)
+var g12 = mp_gauss("g12_between", g12_data, LM_EXACT_TOL)
+mp_gauss("g40", mp_data("g40"), LM_EXACT_TOL)
+mp_gauss("crossed", mp_data("crossed"), LM_EXACT_TOL)
 
 # A speaker variance the data put at zero: the log marginal likelihood with
 # (1|g) is below the one without, by about the prior mass the PC prior puts
 # where the data rule the speaker SD out (exact: 1.82). The posterior of
 # log sd(g) runs into the boundary, where the Laplace approximation and the
-# lognormal summary of the grid are at their weakest: measured, the mean of
-# sd(g) 0.84 of exact (tolerance 0.25); the coefficients are as close as in
+# lognormal summary of the grid were at their weakest: the mean of sd(g) was
+# 0.84 of exact (tolerance 0.25 until 2027-01-02). It is now within 0.5 % of
+# it, and has the limit of the other models. The coefficients are as close as in
 # the other models (0.96 and 1.00 of the exact SDs). The log marginal
 # likelihood was 0.154 below the exact one (the Laplace approximation, until
 # fix batch 24; tolerance 0.3); it is now 6e-4 above (tolerance 2e-3).
 var z_data = mp_data("g10_zero")
-var z_ri = mp_gauss("g10_zero", z_data, 0.25, LM_EXACT_TOL)
+var z_ri = mp_gauss("g10_zero", z_data, LM_EXACT_TOL)
 var z_no = fit("y ~ x", z_data, "gaussian", Prior())
 mp_within("g10_zero: log marginal likelihood without (1|g)", z_no.log_marginal, MP_REF["g10_zero"]["log_marginal_without"], 1, 1e-6)
 mp_within("g10_zero: with minus without (1|g)", z_ri.log_marginal - z_no.log_marginal, MP_REF["g10_zero"]["log_marginal"] - MP_REF["g10_zero"]["log_marginal_without"], 1, LM_EXACT_TOL)
@@ -219,11 +211,12 @@ start_section("BAYESIAN GLMMS: LAPLACE APPROXIMATION IN (BETA, U) JOINTLY (A5a-F
 # (pinned here to R's within 1e-3; up to 0.30 below the exact one); it is
 # now the integral over theta, and what remains is the Laplace
 # approximation in (beta, u): measured -0.22 (binomial), -0.038, -0.026.
-# Tolerance 0.3.
+# Fix batches 25 and 26 corrected these errors (2027-01-02: means within
+# 0.011 SD, SDs within 2.5 %, the mean of sd(g) within 0.4 %, the log
+# marginal likelihood within 0.004). The limits set from them (0.15 for a
+# mean, 0.20 for sd(g), 0.3 for the log marginal likelihood) are replaced by
+# the rule of the suite for exact references: 0.10.
 var GLMM_MODE_TOL = 1e-4
-var GLMM_SD_TOL = 0.10
-var GLMM_MEAN_TOL = 0.15
-var GLMM_SDG_TOL = 0.20
 
 function mp_glmm(tag as String, data as Object)
     var rf = MP_REF[tag]
@@ -234,14 +227,14 @@ function mp_glmm(tag as String, data as Object)
         var kt = mp_hyper(m, "theta(NB)")
         mp_within(tag & ": posterior mean of theta / exact", m.hyper_posterior_mean[kt] / rf["theta_mean"], 1, 1, 0.05)
     end
-    mp_within(tag & ": log marginal likelihood against the exact one", m.log_marginal, rf["log_marginal"], 1, 0.3)
+    check_log_marginal(tag & ": log marginal likelihood against the exact one", m.log_marginal, rf["log_marginal"])
     for j = 1 to 2 do
         mp_within(tag & ": conditional mode of " & m.coef_names[j], m.posterior_mode[j], rf["mode_beta"][j], m.posterior_sd[j], 1e-3)
-        mp_within(tag & ": posterior mean of " & m.coef_names[j], m.posterior_mean[j], rf["mean"][j], rf["sd"][j], GLMM_MEAN_TOL)
-        mp_within(tag & ": posterior SD of " & m.coef_names[j] & " / exact", m.posterior_sd[j] / rf["sd"][j], 1, 1, GLMM_SD_TOL)
+        check_posterior(tag & ": posterior mean of " & m.coef_names[j], "mean", m.posterior_mean[j], rf["mean"][j], rf["sd"][j], exact_tolerance())
+        check_posterior(tag & ": posterior SD of " & m.coef_names[j], "sd", m.posterior_sd[j], rf["sd"][j], rf["sd"][j], exact_tolerance())
     end
     var k = mp_hyper(m, "sd(Intercept|g)")
-    mp_within(tag & ": posterior mean of sd(g) / exact", m.hyper_posterior_mean[k] / rf["sd_g_mean"], 1, 1, GLMM_SDG_TOL)
+    mp_within(tag & ": posterior mean of sd(g) / exact", m.hyper_posterior_mean[k] / rf["sd_g_mean"], 1, 1, SDG_TOL)
 end
 
 mp_glmm("bin_g10", bin_data)

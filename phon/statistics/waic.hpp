@@ -209,6 +209,85 @@ inline void set_waic_totals(Model &model, const std::vector<double> &lppd_i, con
 
 
 // =====================================================================
+// WAIC of one observation from its log-likelihood at the draws
+// =====================================================================
+
+// The weights of the S draws, normalised to sum to 1, from their logarithms; returns the sum of their squares.
+inline double waic_draw_weights(const double *log_weight, intptr_t S, std::vector<double> &w)
+{
+	w.resize((size_t) S);
+	double mx = -std::numeric_limits<double>::infinity(), sum = 0, w_sq = 0;
+	for (intptr_t s = 0; s < S; s++) mx = std::max(mx, log_weight[s]);
+	for (intptr_t s = 0; s < S; s++) sum += (w[(size_t) s] = std::exp(log_weight[s] - mx));
+	for (intptr_t s = 0; s < S; s++)
+	{
+		w[(size_t) s] /= sum;
+		w_sq += w[(size_t) s] * w[(size_t) s];
+	}
+	return w_sq;
+}
+
+// The log pointwise predictive density and the contribution to p_waic of one observation, whose log-likelihood at
+// the S draws is `row`; w: the weights of the draws (waic_draw_weights) and w_sq the sum of their squares, or null
+// for draws of the posterior itself. compute_waic_from_loglik calls it for every row of its matrix; a caller that
+// cannot hold the matrix (binomial and Poisson models without random effects, bayesian.cpp) computes a few rows at
+// a time.
+inline void waic_row(const double *row, intptr_t S, const double *w, double w_sq, double &lppd, double &pwaic)
+{
+	if (w)
+	{
+		// By blocks of draws that fit in the cache, with the vectorized exp. A draw without weight may have a
+		// log-likelihood of -infinity: it is left out (a product with 0 would not be a number).
+		constexpr intptr_t BLOCK = 512;
+		using Block = Eigen::Array<double, Eigen::Dynamic, 1, Eigen::ColMajor, BLOCK, 1>;
+		double max_ll = -1e300;
+		for (intptr_t s = 0; s < S; s++) max_ll = std::max(max_ll, w[s] > 0 ? row[s] : -1e300);
+		double sum_exp = 0, mean = 0, square = 0;   // of row[s] - max_ll
+		for (intptr_t s = 0; s < S; s += BLOCK)
+		{
+			const intptr_t B = std::min(BLOCK, S - s);
+			const Eigen::Map<const Eigen::ArrayXd> ws(w + s, B), ll(row + s, B);
+			const Block d = (ws > 0).select(ll - max_ll, 0.0);
+			sum_exp += (ws * d.exp()).sum();
+			mean += (ws * d).sum();
+			square += (ws * d * d).sum();
+		}
+		lppd = max_ll + std::log(sum_exp);
+		pwaic = std::max(square - mean * mean, 0.0) / std::max(1.0 - w_sq, 1e-300);
+		return;
+	}
+
+	// lppd_i = log( (1/S) sum_s exp(loglik_is) )
+	//        = log_sum_exp(loglik_is) - log(S)
+	double max_ll = -1e300;
+	for (intptr_t s = 0; s < S; s++)
+		max_ll = std::max(max_ll, row[s]);
+
+	double sum_exp = 0;
+	for (intptr_t s = 0; s < S; s++)
+		sum_exp += std::exp(row[s] - max_ll);
+
+	lppd = max_ll + std::log(sum_exp) - std::log(static_cast<double>(S));
+
+	// p_waic_i = Var_s(loglik_is)
+	double mean_ll = 0;
+	for (intptr_t s = 0; s < S; s++)
+		mean_ll += row[s];
+	mean_ll /= S;
+
+	double var_ll = 0;
+	for (intptr_t s = 0; s < S; s++)
+	{
+		double d = row[s] - mean_ll;
+		var_ll += d * d;
+	}
+	var_ll /= (S - 1);  // sample variance
+
+	pwaic = var_ll;
+}
+
+
+// =====================================================================
 // WAIC computation from a pointwise log-likelihood matrix
 // =====================================================================
 //
@@ -234,73 +313,10 @@ inline void compute_waic_from_loglik(Model &model, const std::vector<double> &lo
 
 	// Normalised weights of the draws, if any.
 	std::vector<double> w;
-	double w_sq = 0;
-	if (log_weight)
-	{
-		w.resize((size_t) S);
-		double mx = -std::numeric_limits<double>::infinity(), sum = 0;
-		for (intptr_t s = 0; s < S; s++) mx = std::max(mx, log_weight[s]);
-		for (intptr_t s = 0; s < S; s++) sum += (w[(size_t) s] = std::exp(log_weight[s] - mx));
-		for (intptr_t s = 0; s < S; s++)
-		{
-			w[(size_t) s] /= sum;
-			w_sq += w[(size_t) s] * w[(size_t) s];
-		}
-	}
+	const double w_sq = log_weight ? waic_draw_weights(log_weight, S, w) : 0.0;
 
 	for_each_index(threads, n, [&](intptr_t i) {
-		const double *row = loglik_matrix.data() + i * S;
-
-		if (log_weight)
-		{
-			// By blocks of draws that fit in the cache, with the vectorized exp. A draw without weight may have a
-			// log-likelihood of -infinity: it is left out (a product with 0 would not be a number).
-			constexpr intptr_t BLOCK = 512;
-			using Block = Eigen::Array<double, Eigen::Dynamic, 1, Eigen::ColMajor, BLOCK, 1>;
-			double max_ll = -1e300;
-			for (intptr_t s = 0; s < S; s++) max_ll = std::max(max_ll, w[(size_t) s] > 0 ? row[s] : -1e300);
-			double sum_exp = 0, mean = 0, square = 0;   // of row[s] - max_ll
-			for (intptr_t s = 0; s < S; s += BLOCK)
-			{
-				const intptr_t B = std::min(BLOCK, S - s);
-				const Eigen::Map<const Eigen::ArrayXd> ws(w.data() + s, B), ll(row + s, B);
-				const Block d = (ws > 0).select(ll - max_ll, 0.0);
-				sum_exp += (ws * d.exp()).sum();
-				mean += (ws * d).sum();
-				square += (ws * d * d).sum();
-			}
-			lppd_i[i] = max_ll + std::log(sum_exp);
-			pwaic_i[i] = std::max(square - mean * mean, 0.0) / std::max(1.0 - w_sq, 1e-300);
-			return;
-		}
-
-		// lppd_i = log( (1/S) sum_s exp(loglik_is) )
-		//        = log_sum_exp(loglik_is) - log(S)
-		double max_ll = -1e300;
-		for (intptr_t s = 0; s < S; s++)
-			max_ll = std::max(max_ll, row[s]);
-
-		double sum_exp = 0;
-		for (intptr_t s = 0; s < S; s++)
-			sum_exp += std::exp(row[s] - max_ll);
-
-		lppd_i[i] = max_ll + std::log(sum_exp) - std::log(static_cast<double>(S));
-
-		// p_waic_i = Var_s(loglik_is)
-		double mean_ll = 0;
-		for (intptr_t s = 0; s < S; s++)
-			mean_ll += row[s];
-		mean_ll /= S;
-
-		double var_ll = 0;
-		for (intptr_t s = 0; s < S; s++)
-		{
-			double d = row[s] - mean_ll;
-			var_ll += d * d;
-		}
-		var_ll /= (S - 1);  // sample variance
-
-		pwaic_i[i] = var_ll;
+		waic_row(loglik_matrix.data() + i * S, S, log_weight ? w.data() : nullptr, w_sq, lppd_i[i], pwaic_i[i]);
 	});
 
 	set_waic_totals(model, lppd_i, pwaic_i);

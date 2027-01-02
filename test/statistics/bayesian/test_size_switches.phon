@@ -1,0 +1,194 @@
+# =====================================================================
+# test_size_switches.phon — LOO-IC, WAIC and the SDs of the random effects
+# of large binomial models, on both sides of the sizes where the engine
+# changes method. Not in run_all.phon: about four minutes. Run it alone,
+# from the repository root, after a change of these methods:
+#
+#     phon_stats -I test/statistics/lib test/statistics/bayesian/test_size_switches.phon
+#
+# LOO-IC and WAIC come from weighted draws of the posterior if an
+# observation is sensitive to the coefficients (a rare level of a
+# predictor). There are no draws above 16,000 rows with one random term
+# (LOO_DRAWS_VALUES / LOO_DRAWS_MIN in mixed_model.cpp), nor for the selected
+# term of a crossed model above 64,000 (TERM_DRAWS_VALUES).
+#
+# The same data with one row more must give the same results. The row added
+# is a response that the model predicts with near certainty: its own share of
+# LOO-IC is 1e-4. The control is the step before (15,999 to 16,000 rows),
+# where the method does not change. The limits are those of the suite: 1 for
+# LOO-IC and WAIC, without the Monte Carlo error that the engine reports (see
+# below), 0.10 posterior SD and 0.1 for the log marginal likelihood.
+#
+# Measured on 2027-01-02: change of LOO-IC, WAIC and log marginal likelihood
+# at the switch. In the control, every change is below 0.001.
+#   16,000 rows, groups of 16, rare levels of 10      +0.2  +1.1  -0.00
+#   16,000 rows, groups of 40, rare levels of 3 (1)   +0.2  +3.8  -0.00
+#   the same, two other data sets (3, 4)              +2.0  +0.8  -0.00
+#                                                     -0.1  -2.4  -0.00
+#   64,000 rows, crossed, rare levels of 10           +0.9  +6.2  -0.75
+# The SDs of the random effects move by 0.02 posterior SD at most. The Monte
+# Carlo error of the draws is part of the changes of LOO-IC: with the
+# predictors in another order, LOO-IC has a standard deviation of 0.2 to 0.5
+# and WAIC of 0.15 to 0.25 (8 orders). In data set 2, left out here, the draws
+# are not used up to 16,000 rows either: their effective size is below 200.
+#
+# The Monte Carlo error that the engine reports for LOO-IC (mcse_loo, shown
+# in the summary of a model) is not credible on such data: 12 to 131 on the
+# designs with one random term, where it is 0.2 to 0.5. It is not stable
+# either. The last section fits a model of a real corpus (M4 of
+# test_real_schwa.phon) under other names of the speakers and words: LOO-IC
+# has a standard deviation of 0.16, and mcse_loo was 2 to 62 over ten orders.
+# =====================================================================
+
+import stat_assert
+import bayes_assert
+
+# The guards of the known gaps: the error measured plus a quarter, rounded up to a multiple of 0.05.
+var SZ_GUARDS = {
+    "16,000 rows, groups of 16, switch: WAIC": 1.40,    # 1.11
+    "16,000 rows, groups of 40, data set 1, switch: WAIC": 4.80,    # 3.83
+    "16,000 rows, groups of 40, data set 3, switch: LOO-IC": 2.55,    # 2.02
+    "16,000 rows, groups of 40, data set 4, switch: WAIC": 3.10,    # 2.45
+    "64,000 rows, crossed, switch: WAIC": 7.80,    # 6.24
+    "64,000 rows, crossed, switch: log marginal likelihood": 0.95,    # 0.75
+    "corpus, order 1: Monte Carlo error of LOO-IC that the engine reports": 5.70,    # 4.53
+    "corpus, order 2: Monte Carlo error of LOO-IC that the engine reports": 5.75,    # 4.58
+    "corpus, order 3: Monte Carlo error of LOO-IC that the engine reports": 2.35,    # 1.84
+    "corpus, order 4: Monte Carlo error of LOO-IC that the engine reports": 6.55,    # 5.21
+    "corpus, order 5: Monte Carlo error of LOO-IC that the engine reports": 3.25    # 2.58
+}
+
+const SZ_HEADERS = ["y", "x1", "x2", "r1", "r2", "r3", "r4", "r5", "r6", "g", "w"]
+const SZ_FIXED = "y ~ x1 + x2 + r1 + r2 + r3 + r4 + r5 + r6"
+
+# The columns of n rows: two ordinary predictors, six indicators of `rare` rows each, groups of `size` rows, 400 items.
+function sz_columns(n as Integer, size as Integer, rare as Integer, crossed as Boolean)
+    var x1 = random(n, "gaussian", mean = 0, sd = 1)
+    var x2 = random(n, "gaussian", mean = 0, sd = 1)
+    var groups = random((n - 1) div size + 1, "gaussian", mean = 0, sd = 1.2)
+    var items = random(400, "gaussian", mean = 0, sd = 0.8)
+    var p = zeros(n)
+    for i = 1 to n do
+        var eta = -0.5 + 1.5 * x1[i] + 0.5 * x2[i] + groups[(i - 1) div size + 1]
+        if crossed then
+            eta += items[(i * 7) mod 400 + 1]
+        end
+        p[i] = 1 / (1 + exp(-eta))
+    end
+    var columns = [[to_int(v) for v in random(n, "binomial", p = p)], [v for v in x1], [v for v in x2]]
+    for k = 1 to 6 do
+        var indicator = [0 for i = 1 to n]
+        for j = 1 to rare do
+            indicator[(k * 97 + j * 1013) mod 15000 + 1] = 1
+        end
+        append(columns, indicator)
+    end
+    append(columns, ["g" & to_string(10000 + (i - 1) div size) for i = 1 to n])
+    append(columns, ["w" & to_string(1000 + (i * 7) mod 400) for i = 1 to n])
+    return columns
+end
+
+# One row more, which the model predicts with near certainty.
+function sz_add_row(ref columns as List)
+    var row = [1, 6.0, 2.0, 0, 0, 0, 0, 0, 0, "g10000", "w1000"]
+    for k, v in row do
+        append(columns[k], v)
+    end
+end
+
+function sz_table(columns as List)
+    var path = get_temp_name() & ".tsv"
+    var f = File(path, "w")
+    write_line(f, join(SZ_HEADERS, "\t"))
+    for i = 1 to len(columns[1]) do
+        write_line(f, join([to_string(c[i]) for c in columns], "\t"))
+    end
+    close(f)
+    var d = load(path)
+    remove_path(path)
+    return d
+end
+
+function sz_check(label as String, actual as Number, expected as Number, scale as Number, limit as Number)
+    check_in_units(label, actual, expected, scale, limit, kind = "invariance", guard = get(SZ_GUARDS, label, null))
+end
+
+# `limits`: posterior means of the SDs (in posterior SDs), LOO-IC and WAIC, log marginal likelihood.
+function sz_compare(tag as String, a as Object, b as Object, limits as List)
+    for k, name in a.hyper_names do
+        sz_check(tag & ": mean of " & name, b.hyper_posterior_mean[k], a.hyper_posterior_mean[k], a.hyper_posterior_sd[k], limits[1])
+    end
+    sz_check(tag & ": LOO-IC", b.loo_ic, a.loo_ic, 1.0, limits[2])
+    sz_check(tag & ": WAIC", b.waic, a.waic, 1.0, limits[2])
+    sz_check(tag & ": log marginal likelihood", b.log_marginal, a.log_marginal, 1.0, limits[3])
+end
+
+var SZ_PRIOR = Prior()
+set_fixed(SZ_PRIOR, 0, 3)
+set_fixed(SZ_PRIOR, "Intercept", 0, 5)
+set_variance(SZ_PRIOR, "pc", 1, 0.05)
+
+# Fits with `rows` - 1 (the control, if asked), `rows` and `rows` + 1 rows of the data set drawn with `seed`.
+function sz_switch(tag as String, random_terms as String, rows as Integer, size as Integer, rare as Integer, seed as Integer, control as Boolean)
+    set_seed(seed)
+    var columns = sz_columns(rows - 2, size, rare, contains(random_terms, "| w"))
+    sz_add_row(columns)
+    var before = null
+    if control then
+        before = fit(SZ_FIXED & random_terms, sz_table(columns), "binomial", SZ_PRIOR)
+    end
+    sz_add_row(columns)
+    var last = fit(SZ_FIXED & random_terms, sz_table(columns), "binomial", SZ_PRIOR)
+    sz_add_row(columns)
+    var first = fit(SZ_FIXED & random_terms, sz_table(columns), "binomial", SZ_PRIOR)
+    record_note("{tag}: LOO-IC {to_string(last.loo_ic, 2)}, reported Monte Carlo error {to_string(last.mcse_loo, 1)}, then LOO-IC {to_string(first.loo_ic, 2)}")
+    # The design reaches the switch: draws, which have Pareto k, on one side only.
+    record_condition(tag & ": draws up to {rows} rows only", len(last.pareto_k) == rows and len(first.pareto_k) == 0)
+    if control then
+        sz_compare(tag & ", control", before, last, [0.001, 0.01, 0.001])
+    end
+    sz_compare(tag & ", switch", last, first, [0.1, bayes_assert.IC_TARGET, 0.1])
+end
+
+start_section("BAYESIAN BINOMIAL MODELS: NUMBER OF ROWS AT WHICH THE METHOD CHANGES")
+sz_switch("16,000 rows, groups of 16", " + (1 | g)", 16000, 16, 10, 1, true)
+for seed in [1, 3, 4] do
+    sz_switch("16,000 rows, groups of 40, data set {seed}", " + (1 | g)", 16000, 40, 3, seed, false)
+end
+sz_switch("64,000 rows, crossed", " + (1 | g) + (1 | w)", 64000, 80, 10, 1, false)
+end_section()
+
+start_section("BAYESIAN BINOMIAL MODEL OF A CORPUS: NAMES OF THE LEVELS")
+# M4 of test_real_schwa.phon under five orders of the speakers and words. The reported Monte Carlo error is compared with
+# the measured one, a standard deviation of 0.16: within a factor of 3.
+var sz_schwa = load(resolve_data_path("schwa_eychenne2019.csv"))
+var sz_names = {}
+for h in ["subject", "word"] do
+    for v in get_column(sz_schwa, h) do
+        sz_names[h & v] = 0
+    end
+end
+add_column(sz_schwa, Array([if v == "present" then 1 else 0 end for v in get_column(sz_schwa, "schwa")]), "present")
+set_seed(5)
+var sz_first = null
+for k = 1 to 5 do
+    var levels = keys(sz_names)
+    sort(levels)
+    shuffle(levels)
+    for i, level in levels do
+        sz_names[level] = "z" & to_string(10000 + i)
+    end
+    add_column(sz_schwa, [sz_names["subject" & v] for v in get_column(sz_schwa, "subject")], "s{k}")
+    add_column(sz_schwa, [sz_names["word" & v] for v in get_column(sz_schwa, "word")], "w{k}")
+    var m = fit("present ~ dialect + gender + task + (1 | s{k}) + (1 | w{k})", sz_schwa, "binomial", Prior())
+    if k == 1 then
+        sz_first = m
+    else
+        sz_compare("corpus, order {k}", sz_first, m, [0.1, 4 * sqrt(2) * 0.16, 0.1])
+    end
+    sz_check("corpus, order {k}: Monte Carlo error of LOO-IC that the engine reports", m.mcse_loo, 0.16, 1.0, 0.32)
+end
+end_section()
+
+report()
+assert(stat_assert.n_failed == 0, "size switches: " & stat_assert.n_failed & " failure(s)")

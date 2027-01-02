@@ -32,11 +32,7 @@ function other_levels(formula as String)
 end
 
 function check_true(tag as String, ok as Boolean)
-    if ok then
-        record_pass()
-    else
-        record_fail(tag)
-    end
+    record_condition(tag, ok)
 end
 
 function check_text(tag as String, text as String, wanted as String)

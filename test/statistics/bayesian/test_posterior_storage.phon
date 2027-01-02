@@ -21,11 +21,7 @@ import stat_assert
 var d = load(resolve_data_path("ppc/ppc.tsv"))
 
 function expect_true(label as String, ok as Boolean)
-    if ok then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, ok)
 end
 
 # q coefficients of no level, then K per speaker (24 speakers) and W per

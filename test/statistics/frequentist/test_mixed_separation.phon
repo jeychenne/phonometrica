@@ -34,11 +34,7 @@ var REF = load_reference(resolve_sibling("reference_mixed_separation.json"))
 var tags = ["bin_level", "bin_level_ref", "bin_complete", "bin_complete_close", "bin_cell_crossed", "bin_slope", "bin_between", "pois_zero_level", "negbin_zero_level", "bin_speakers_one_outcome", "bin_rare", "bin_large_sd", "pois_sparse"]
 
 function ms_true(label as String, ok as Boolean)
-    if ok then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, ok)
 end
 
 start_section("SEPARATION IN MIXED MODELS (A9-a)")

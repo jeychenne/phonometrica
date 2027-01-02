@@ -24,11 +24,7 @@ var REF = load_reference(resolve_sibling("reference_joint_tests.json"))
 var data = load(resolve_data_path("sum_contrasts.csv"))
 
 function check_true(tag as String, ok as Boolean)
-    if ok then
-        record_pass()
-    else
-        record_fail(tag)
-    end
+    record_condition(tag, ok)
 end
 
 function check_text(tag as String, text as String, wanted as String)

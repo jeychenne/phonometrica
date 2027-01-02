@@ -25,8 +25,7 @@
 #   beyond d = 6 while the weights still assumed them; the SDs were then at
 #   0.63 to 0.76 of brms' in the Gaussian models). default_tolerance()
 #   (lib/bayes_assert.phon) allows 15% on an SD, Monte Carlo error included,
-#   which detects such a shrink on any scale. One bound of G7 has a wider
-#   limit. The data are synthetic with well-identified variance components.
+#   which detects such a shrink on any scale. The data are synthetic with well-identified variance components.
 # =====================================================================
 
 import stat_assert
@@ -43,14 +42,12 @@ start_section("BAYESIAN HIGH-DIMENSIONAL HYPERPARAMETERS (d > 6)")
 
 var tol = default_tolerance()
 
-# Known gap (random slopes): the limit replaces the 0.10 posterior SD of
-# default_tolerance() for one bound. It is the coefficient needed on
-# 2026-12-23 plus 0.10, rounded up to a multiple of 0.05. The measured gap is
-# in posterior SDs of the reference.
-var tol_g7 = default_tolerance()
-tol_g7["hyper[sd(Intercept|speaker)]_hi_k"] = 0.40    # gap 0.418 SD (2026-12-23)
+# The upper bound of sd(Intercept|speaker) in G7 had a limit of its own, for
+# a gap of 0.418 SD measured on 2026-12-23. It is within the rule since the
+# denser sample of the hyperparameters: 0.16 SD at most over seven seeds of
+# the rule (PHON_HYPER_SEED, 2027-01-02).
 
-bayes_fit_and_check("G7", "f1 ~ vowel + (1 + vowel | speaker)", d, "gaussian", refs["G7"], tol_g7)
+bayes_fit_and_check("G7", "f1 ~ vowel + (1 + vowel | speaker)", d, "gaussian", refs["G7"], tol)
 bayes_fit_and_check("G8", "f1 ~ vowel + (1 + vowel | speaker) + (1 | word)", d, "gaussian", refs["G8"], tol)
 bayes_fit_and_check("P7", "count ~ vowel + (1 + vowel | speaker) + (1 | word)", d, "poisson", refs["P7"], tol)
 

@@ -54,11 +54,7 @@ var tp_dense = load(join_path(TP_DIR, "dense.tsv"))
 var tp_nd_dense = load(join_path(TP_DIR, "pred_dense.tsv"))
 
 function tp_true(label as String, cond as Boolean)
-    if cond then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, cond)
 end
 
 function tp_refused(tag as String, formula as String, data as Object, fragment as String)

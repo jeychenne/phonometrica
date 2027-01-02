@@ -79,11 +79,7 @@ function gg_contains(text as String, fragment as String)
 end
 
 function gg_true(label as String, cond as Boolean)
-    if cond then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, cond)
 end
 
 # A fit that must be refused, with a message containing `fragment`.

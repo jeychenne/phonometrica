@@ -29,6 +29,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var LOO_REF = load_reference(resolve_sibling("reference_loo_sparse.json"))["models"]
 var LOO_TOL = 0.15
@@ -46,18 +47,8 @@ function loo_sparse_check(name as String)
         end
     end
     var m = fit(rf["formula"], d, rf["family"], p)
-    var gap_loo = m.loo_ic - rf["loo_ic"]
-    if abs(gap_loo) <= LOO_TOL then
-        record_pass()
-    else
-        record_fail(name & ": LOO-IC " & to_string(m.loo_ic) & ", exact " & to_string(rf["loo_ic"]) & " (gap " & to_string(gap_loo) & ", tolerance " & to_string(LOO_TOL) & ")")
-    end
-    var gap_waic = m.waic - rf["waic"]
-    if abs(gap_waic) <= LOO_TOL then
-        record_pass()
-    else
-        record_fail(name & ": WAIC " & to_string(m.waic) & ", exact " & to_string(rf["waic"]) & " (gap " & to_string(gap_waic) & ", tolerance " & to_string(LOO_TOL) & ")")
-    end
+    check_criterion(name & ": LOO-IC", m, "loo", rf["loo_ic"], null, guard = LOO_TOL)
+    check_criterion(name & ": WAIC", m, "waic", rf["waic"], null, guard = LOO_TOL)
     # One Pareto k per observation, none above the threshold: the ones that
     # were (the single success of a cell) have been computed again.
     var above = 0
@@ -66,11 +57,8 @@ function loo_sparse_check(name as String)
             above = above + 1
         end
     end
-    if len(m.pareto_k) == rf["n"] and above == 0 then
-        record_pass()
-    else
-        record_fail(name & ": " & to_string(above) & " Pareto k above the threshold, of " & to_string(len(m.pareto_k)) & " (" & to_string(rf["n"]) & " observations)")
-    end
+    record_condition(name & ": one Pareto k per observation, none above the threshold", len(m.pareto_k) == rf["n"] and above == 0,
+                     detail = to_string(above) & " above it, of " & to_string(len(m.pareto_k)) & " (" & to_string(rf["n"]) & " observations)")
 end
 
 start_section("LOO-IC AND WAIC ON SPARSE DATA (EXACT REFERENCES)")

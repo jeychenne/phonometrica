@@ -62,10 +62,10 @@ function tail_case(tag as String, formula as String, data as Object, family as S
             record_fail(tag & " hyper: '" & name & "' not found")
         else
             var s = h["post_sd"][i]
-            check(tag & " hyper mean[" & name & "]", m.hyper_posterior_mean[j], h["post_mean"][i], 0.0, 0.10 * s + 4 * h["mcse_mean"][i])
-            check(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, 0.0, 0.10 * s + 4 * h["mcse_sd"][i])
-            check(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], 0.0, 0.10 * s + 4 * h["mcse_lower"][i])
-            check(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], 0.0, 0.10 * s + 4 * h["mcse_upper"][i])
+            check_in_units(tag & " hyper mean[" & name & "]", m.hyper_posterior_mean[j], h["post_mean"][i], s, 0.10 + 4 * h["mcse_mean"][i] / s, kind = "mean")
+            check_in_units(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, s, 0.10 + 4 * h["mcse_sd"][i] / s, kind = "sd")
+            check_in_units(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], s, 0.10 + 4 * h["mcse_lower"][i] / s, kind = "lower")
+            check_in_units(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], s, 0.10 + 4 * h["mcse_upper"][i] / s, kind = "upper")
         end
     end
 end

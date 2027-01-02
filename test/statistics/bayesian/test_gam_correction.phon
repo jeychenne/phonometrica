@@ -32,6 +32,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var refs = load_reference(resolve_sibling("reference_gam_correction.json"))
 var TOO_FEW = "too few"
@@ -66,13 +67,14 @@ function check_gam_on(name as String, formula as String, d as Object, family as 
     var b = get_coef(m)
     var bm = reference["beta_mean"]
     var bs = reference["beta_sd"]
+    var rule = default_tolerance()
     for j = 1 to len(bm) do
-        check(name & " beta mean[" & j & "]", b[j], bm[j], 0.0, 0.10 * bs[j])
-        check(name & " beta sd[" & j & "]", m.se[j], bs[j], 0.0, SD_TOL[name] * bs[j])
+        check_posterior(name & " beta mean[" & j & "]", "mean", b[j], bm[j], bs[j], rule, guard = 0.10)
+        check_posterior(name & " beta sd[" & j & "]", "sd", m.se[j], bs[j], bs[j], rule, guard = SD_TOL[name])
     end
     for j = 1 to len(m.hyper_names) do
-        check(name & " " & m.hyper_names[j] & ": mean", m.hyper_posterior_mean[j], reference["hyper_mean"][j], 0.0, 0.10 * reference["hyper_sd"][j])
-        check(name & " " & m.hyper_names[j] & ": sd", m.hyper_posterior_sd[j], reference["hyper_sd"][j], 0.0, 0.10 * reference["hyper_sd"][j])
+        check_posterior(name & " " & m.hyper_names[j] & ": mean", "mean", m.hyper_posterior_mean[j], reference["hyper_mean"][j], reference["hyper_sd"][j], rule, guard = 0.10)
+        check_posterior(name & " " & m.hyper_names[j] & ": sd", "sd", m.hyper_posterior_sd[j], reference["hyper_sd"][j], reference["hyper_sd"][j], rule, guard = 0.10)
     end
     expect_warning(name, m, TOO_FEW, false)
     return m
@@ -233,7 +235,7 @@ expect_warning("binary60", m60, "not applied", false)
 expect_warning("binary60", m60, "binary ones in particular, have to support several smooths", true)
 var r60 = refs["gam"]["binary60"]
 for j = 1 to 5 do
-    check("binary60 sd(s)[" & j & "]", m60.hyper_posterior_mean[j], r60["hyper_mean"][j], 0.0, 0.5 * r60["hyper_sd"][j])
+    check_posterior("binary60 sd(s)[" & j & "]", "mean", m60.hyper_posterior_mean[j], r60["hyper_mean"][j], r60["hyper_sd"][j], default_tolerance(), guard = 0.5, spread = true)
 end
 # With the default prior, the correction rests on thousands of draws.
 expect_warning("binary60, default prior", fit("y ~ s(x1) + s(x2) + s(x3) + s(x4) + s(x5)", binary, "binomial", Prior()), TOO_FEW, false)

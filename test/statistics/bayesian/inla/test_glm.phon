@@ -34,10 +34,16 @@ var refs = refs_root["models"]
 start_section("BAYESIAN GLM (Ch4 INLA-reference)")
 
 var tol_inla = inla_tolerance()
+var tol_g1 = inla_tolerance()
+# Gap 1.52 (2027-01-02), an error of R-INLA: importance sampling with 400,000
+# draws (effective size 294,000) gives a WAIC of 223.43, the engine 223.55 and
+# R-INLA 222.03.
+tol_g1["waic_guard"] = 2.0
+tol_g1["note"] = "error of R-INLA, the engine is 0.1 from the exact value"
 
 # ── G1, G2 lowbwt (binomial) ──────────────────────────────────────
 var d_lb = load(DATA_LOWBWT)
-bayes_fit_and_check("G1", "LOW ~ AGE + LWT + RACE + SMOKE + HT + UI + FTV", d_lb, "binomial", refs["G1"], tol_inla)
+bayes_fit_and_check("G1", "LOW ~ AGE + LWT + RACE + SMOKE + HT + UI + FTV", d_lb, "binomial", refs["G1"], tol_g1)
 bayes_fit_and_check("G2", "LOW ~ LWT + RACE + SMOKE + HT + UI",             d_lb, "binomial", refs["G2"], tol_inla)
 
 # ── G3, G4 AIDS (Poisson) ─────────────────────────────────────────

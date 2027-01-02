@@ -19,8 +19,9 @@
 #   * the posterior SD of nu is positive and the 95% interval is not
 #     degenerate;
 #   * mean, SD and both ends of the interval of nu agree with Stan
-#     (tolerances relative to Stan's interval width: the approximations
-#     of the hyperparameter posterior are not exact);
+#     (default_tolerance()); the limits were a tenth of the width of Stan's
+#     interval and more, 0.37 to 0.59 posterior SD, for errors of 0.11 at
+#     most (2027-01-02);
 #   * the interval contains the posterior mode of nu in y ~ x (the truth
 #     is linear) when that mode is interior; on the lower bound (heavy),
 #     the interval starts just above 2;
@@ -29,6 +30,7 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var REF = resolve_sibling("reference_student_gam_nu.json")
 var refs = load_reference(REF)["models"]
@@ -55,16 +57,17 @@ for k = 1 to len(names) do
             var sd = m.hyper_posterior_sd[idx]
             var lo = m.hyper_ci_lower[idx]
             var hi = m.hyper_ci_upper[idx]
+            var rule = default_tolerance()
             var width = r["nu_upper"] - r["nu_lower"]
             if sd > 0 and hi - lo > 0.25 * width then
                 record_pass()
             else
                 record_fail(tag & ": degenerate posterior of nu: mean {nu_mean}, sd {sd}, interval [{lo}, {hi}]")
             end
-            check(tag & " nu: posterior mean", nu_mean, r["nu_mean"], 0.0, 0.1 * width)
-            check(tag & " nu: posterior SD", sd, r["nu_sd"], 0.0, 0.1 * width)
-            check(tag & " nu: 2.5% quantile", lo, r["nu_lower"], 0.0, 0.1 * width)
-            check(tag & " nu: 97.5% quantile", hi, r["nu_upper"], 0.0, 0.15 * width)
+            check_posterior(tag & " nu: posterior mean", "mean", nu_mean, r["nu_mean"], r["nu_sd"], rule)
+            check_posterior(tag & " nu: posterior SD", "sd", sd, r["nu_sd"], r["nu_sd"], rule)
+            check_posterior(tag & " nu: 2.5% quantile", "lower", lo, r["nu_lower"], r["nu_sd"], rule)
+            check_posterior(tag & " nu: 97.5% quantile", "upper", hi, r["nu_upper"], r["nu_sd"], rule)
             if r["bound"] == "interior" then
                 if lo <= r["nu_mode_lm"] and r["nu_mode_lm"] <= hi then
                     record_pass()

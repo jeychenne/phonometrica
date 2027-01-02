@@ -17,14 +17,17 @@
 # (test/data/loo_dispersion/) by gen_reference_loo_dispersion.py: independent
 # calculations by quadrature and importance sampling.
 #
-# The tolerances are the errors that remain, from the normal approximation of
-# the coefficients, with a margin. The largest: a gross outlier in a negative
-# binomial model without random effects, and Student-t models with 40
-# observations and nu at its bound of 2 (student_plain_40_gross, whose
-# integration over the parameters failed).
+# The target is that of the suite (ic_target()): 1, plus 4 Monte Carlo errors.
+# The limits below are tighter: the errors that remain, from the normal
+# approximation of the coefficients, with a margin. One model has a known gap,
+# a Student-t model with 40 observations and nu at its bound of 2
+# (student_plain_40_gross, whose integration over the parameters failed).
+# The next largest error is that of a gross outlier in a negative binomial
+# model without random effects (0.87).
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var DISPERSION_REF = load_reference(resolve_sibling("reference_loo_dispersion.json"))["models"]
 
@@ -43,7 +46,7 @@ end
 function dispersion_check(name as String, tag as String, formula as String, tolerance as Number)
     var rf = DISPERSION_REF[name]
     var m = fit(formula, load(resolve_data_path("loo_dispersion/" & name & ".tsv")), rf["family"], dispersion_prior())
-    check(name & tag & ": LOO-IC", m.loo_ic, rf["loo_ic"], 0.0, tolerance)
+    check_criterion(name & tag & ": LOO-IC", m, "loo", rf["loo_ic"], rf["loo_ic_mcse"], guard = tolerance)
     var doubtful = 0
     for i = 1 to len(m.pareto_k) do
         if not (m.pareto_k[i] <= m.pareto_k_threshold) then
@@ -61,13 +64,13 @@ start_section("BAYESIAN NEGATIVE BINOMIAL, BETA AND STUDENT-T MODELS: LOO-IC WIT
 # The error before, in comments
 dispersion_check("negbin_plain_120_none", "", "y ~ x + z", 0.1)
 dispersion_check("negbin_plain_40_extreme", "", "y ~ x + z", 0.7)            # -6.6
-dispersion_check("negbin_plain_120_gross", "", "y ~ x + z", 1.3)             # -21.2
+dispersion_check("negbin_plain_120_gross", "", "y ~ x + z", 1.2)             # -21.2
 dispersion_check("beta_plain_40_none", "", "y ~ x + z", 0.15)
 dispersion_check("beta_plain_40_gross", "", "y ~ x + z", 0.2)                # -20.7
 dispersion_check("student_plain_40_none", "", "y ~ x + z", 0.3)              # +1.1e8
 dispersion_check("student_plain_120_extreme", "", "y ~ x + z", 0.2)          # -2.0
 dispersion_check("student_plain_120_gross", "", "y ~ x + z", 0.2)            # -6.8
-dispersion_check("student_plain_40_gross", "", "y ~ x + z", 4.0)             # -19.5
+dispersion_check("student_plain_40_gross", "", "y ~ x + z", 4.0)             # -19.5; known gap: 3.40 (2027-01-02)
 
 var random_effects = {
     "negbin_random_120_none": 0.35, "negbin_random_40_extreme": 0.35, "negbin_random_120_gross": 0.35,     # -3.2, -18.3
@@ -81,8 +84,8 @@ end
 
 # Sampled values of the hyperparameters: a Monte Carlo error of 0.2 to 0.4
 var several_terms = {
-    "negbin_crossed_120_none": 0.8, "negbin_crossed_120_gross": 1.3, "beta_crossed_120_none": 0.6, "beta_crossed_120_gross": 0.8,
-    "student_crossed_120_none": 1.0, "student_crossed_120_gross": 2.2
+    "negbin_crossed_120_none": 0.8, "negbin_crossed_120_gross": 1.2, "beta_crossed_120_none": 0.6, "beta_crossed_120_gross": 0.8,
+    "student_crossed_120_none": 1.0, "student_crossed_120_gross": 1.6
 }
 for name, tolerance in several_terms do
     dispersion_check(name, "", "y ~ x + z + (1 | g) + (1 | it)", tolerance)

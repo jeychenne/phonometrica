@@ -61,11 +61,7 @@ end
 add_column(ml_traj, ml_isb, "isB")
 
 function ml_true(label as String, cond as Boolean)
-    if cond then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, cond)
 end
 
 function ml_data(formula as String)

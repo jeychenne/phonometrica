@@ -14,8 +14,8 @@
 # References: reference_raw_priors.json, dense grids over the four
 # hyperparameters (gen_reference_raw_priors.R, which describes the cases).
 #
-# Tolerances, in posterior SDs: means 0.1, bounds 0.25; SDs 7 %; log marginal
-# likelihood 0.1. Over 30 seeds of the rule (PHON_HYPER_SEED) the largest
+# Limits, in posterior SDs: means 0.1, SDs 0.07, bounds 0.1 (target) and 0.25
+# (guard); log marginal likelihood 0.1. Over 30 seeds of the rule (PHON_HYPER_SEED) the largest
 # gaps are 0.08, 0.23, 5.2 % and 0.08. Before: "lkj", in a minor mode, log
 # marginal 39 too low and sd(year|g) 0.011 for 1.134; "variance", sd(year|g)
 # 0.445 for 0.043; "regular", nearly right (means of the SDs 0.11 posterior SD
@@ -26,16 +26,9 @@
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var RP_REF = load_reference(resolve_sibling("reference_raw_priors.json"))["models"]
-
-function rp_check(label as String, got as Number, expected as Number, scale as Number, tol as Number)
-    if abs(got - expected) <= tol * scale then
-        record_pass()
-    else
-        record_fail(label & ": got " & to_string(got) & ", expected " & to_string(expected) & " (" & to_string(abs(got - expected) / scale) & " for a tolerance of " & to_string(tol) & ")")
-    end
-end
 
 # The warning about these priors, with the name of the predictor, and neither of
 # those of a posterior that is not covered or of a failed second search.
@@ -68,14 +61,15 @@ end
 
 function rp_compare(tag as String, m as Object, predictor as String)
     var r = RP_REF[tag]
-    rp_check(tag & ": log marginal likelihood", m.log_marginal, r["log_marginal"], 1, 0.1)
+    var rule = exact_tolerance()
+    check_log_marginal(tag & ": log marginal likelihood", m.log_marginal, r["log_marginal"], guard = 0.1)
     for k = 1 to 4 do
         var nm = tag & ": " & m.hyper_names[k]
         var s = r["sd"][k]
-        rp_check(nm & ", mean", m.hyper_posterior_mean[k], r["mean"][k], s, 0.1)
-        rp_check(nm & ", SD", m.hyper_posterior_sd[k], s, s, 0.07)
-        rp_check(nm & ", lower bound", m.hyper_ci_lower[k], r["ci_lower"][k], s, 0.25)
-        rp_check(nm & ", upper bound", m.hyper_ci_upper[k], r["ci_upper"][k], s, 0.25)
+        check_posterior(nm & ", mean", "mean", m.hyper_posterior_mean[k], r["mean"][k], s, rule, guard = 0.1)
+        check_posterior(nm & ", SD", "sd", m.hyper_posterior_sd[k], s, s, rule, guard = 0.07)
+        check_posterior(nm & ", lower bound", "lower", m.hyper_ci_lower[k], r["ci_lower"][k], s, rule, guard = 0.25, spread = true)
+        check_posterior(nm & ", upper bound", "upper", m.hyper_ci_upper[k], r["ci_upper"][k], s, rule, guard = 0.25, spread = true)
     end
     rp_warning(tag, m, predictor)
 end

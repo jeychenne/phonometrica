@@ -70,11 +70,7 @@ function mf_error(f as Function)
 end
 
 function mf_true(label as String, condition)
-    if condition then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, condition)
 end
 
 # ── Linear model ──

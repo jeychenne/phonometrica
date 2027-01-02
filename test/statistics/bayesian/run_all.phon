@@ -3,8 +3,9 @@
 # =====================================================================
 # Runs every Bayesian validation test — the brms-referenced
 # test_<family>.phon files in this directory and the R-INLA-referenced
-# ones in inla/ — accumulates pass/fail counts via the shared
-# stat_assert module, and asserts a clean run at the end.
+# ones in inla/ — accumulates the counts via the shared stat_assert
+# module, lists the known gaps, and asserts a run without failures at the
+# end. test_size_switches.phon (about four minutes) is run apart.
 #
 # Run with the headless statistics host:
 #     phon_stats -I test/statistics/lib test/statistics/bayesian/run_all.phon
@@ -106,6 +107,12 @@ import test_loo_sparse
 # with rare events; exact references by integration on a grid.
 import test_glm_large
 
+# The same models with the indicators of separate cells as predictors, whose
+# posteriors are known cell by cell (external review of 2027-01-02): the mean
+# of a cell without an event, and the other cells, which must not follow it;
+# the same summaries of a cell at 5,000, 5,001 and 20,000 rows.
+import test_glm_cells
+
 # LOO-IC of Gaussian models without random effects (2027-01-01), against fits
 # without each row in turn.
 import test_gaussian_loo
@@ -165,6 +172,11 @@ import test_bayesian_range
 # speaker, against their exact posterior (external audit of 2026-12-28): the
 # rule over the effect of a speaker.
 import test_sparse_groups
+
+# Fits whose results cannot differ (2027-01-02): other orders of the rows and
+# of the levels, (1 | g) against s(g, bs=re), and a random slope without
+# effect, which changes the method of integration.
+import test_invariance
 
 # Comparison of Bayesian models (fix batch 22, audit A6-F1, F2, F8, F10,
 # F11, F12): the order of the models in the differences and the Bayes

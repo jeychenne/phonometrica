@@ -39,29 +39,22 @@
 #   bin_40x4_regular   -0.00  -0.00  -0.00  -0.01  -0.00  -0.00
 #   pois_320x2         +0.00  +0.00  +0.01  -0.01  +0.02  +0.00
 #
-# One summary has a limit of its own (SG_OWN): the posterior SD of the SD of
+# One summary is a known gap (SG_OWN): the posterior SD of the SD of
 # the speakers of bin_160x2, 12 % too small. More nodes do not close this
 # gap (8 % with 21 nodes, 10 % with 31 and with 41): it is not that of the
 # rule over the effect of a speaker, but of the other steps of the
-# approximation, and it is recorded here with a limit of 0.15.
+# approximation, and it has a guard of 0.15 posterior SD.
 # =====================================================================
 
 import stat_assert
+import bayes_assert
 
 var SG = load_reference(resolve_sibling("reference_sparse_groups.json"))
-var SG_LIMIT = 0.10
-# The summaries with a limit of their own (see the header).
+# The guards of the known gaps (see the header).
 var SG_OWN = {"bin_160x2: SD of the SD of the speakers": 0.15}
 
-# |got - exact| <= limit sd, the limit SG_LIMIT or that of SG_OWN
-function sg_within(label as String, got as Number, exact as Number, sd as Number)
-    var limit = get(SG_OWN, label, SG_LIMIT)
-    var gap = (got - exact) / sd
-    if abs(gap) <= limit then
-        record_pass()
-    else
-        record_fail(label & ": " & to_string(got) & ", exact " & to_string(exact) & " (" & to_string(gap) & " posterior SD, limit " & to_string(limit) & ")")
-    end
+function sg_within(label as String, quantity as String, got as Number, exact as Number, sd as Number)
+    check_posterior(label, quantity, got, exact, sd, exact_tolerance(), guard = get(SG_OWN, label, null))
 end
 
 function sg_check(name as String)
@@ -73,12 +66,12 @@ function sg_check(name as String)
     set_variance(p, "half_normal", SG["prior"]["speaker_sd_scale"])
     var m = fit(SG["formula"], d, rf["family"], p)
     var sd = rf["slope_sd"]
-    sg_within(name & ": mean of the coefficient of x", m.posterior_mean[2], rf["slope_mean"], sd)
-    sg_within(name & ": SD of the coefficient of x", m.posterior_sd[2], sd, sd)
-    sg_within(name & ": lower bound of the coefficient of x", m.ci_lower[2], rf["slope_lower"], sd)
-    sg_within(name & ": upper bound of the coefficient of x", m.ci_upper[2], rf["slope_upper"], sd)
-    sg_within(name & ": mean of the SD of the speakers", m.hyper_posterior_mean[1], rf["speaker_sd_mean"], rf["speaker_sd_sd"])
-    sg_within(name & ": SD of the SD of the speakers", m.hyper_posterior_sd[1], rf["speaker_sd_sd"], rf["speaker_sd_sd"])
+    sg_within(name & ": mean of the coefficient of x", "mean", m.posterior_mean[2], rf["slope_mean"], sd)
+    sg_within(name & ": SD of the coefficient of x", "sd", m.posterior_sd[2], sd, sd)
+    sg_within(name & ": lower bound of the coefficient of x", "lower", m.ci_lower[2], rf["slope_lower"], sd)
+    sg_within(name & ": upper bound of the coefficient of x", "upper", m.ci_upper[2], rf["slope_upper"], sd)
+    sg_within(name & ": mean of the SD of the speakers", "mean", m.hyper_posterior_mean[1], rf["speaker_sd_mean"], rf["speaker_sd_sd"])
+    sg_within(name & ": SD of the SD of the speakers", "sd", m.hyper_posterior_sd[1], rf["speaker_sd_sd"], rf["speaker_sd_sd"])
 end
 
 start_section("BAYESIAN MIXED MODELS: FEW ROWS PER SPEAKER, AGAINST THE EXACT POSTERIOR")

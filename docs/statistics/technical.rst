@@ -486,9 +486,11 @@ If the posterior is too far from the approximation, the correction rests on a sm
 effective sample size is below 1,000, and the correction is not applied at all if it is below 10. This happens in particular if a small
 binary sample has to support several smooths with a wide prior on their standard deviations. The estimates and the intervals are then
 unreliable: simplify the model, choose a narrower prior, or confirm the results :ref:`with Stan <stat-verification-with-stan>`. The same
-rule applies to binomial and Poisson models without random effects, in particular if the data are separated. Another warning is
-displayed if the approximation is much wider than the posterior, which can happen when an offset is not on the scale of the link, such
-as a duration instead of its logarithm in a model of counts: the intervals of the curves and predictions are then less accurate.
+rule applies to binomial and Poisson models without random effects, in particular if the data are separated. If such a model has so
+many coefficients that the draws cannot be used, although its posterior is not close to a normal distribution, a warning indicates that
+the standard deviations and the intervals are those of the normal approximation. Another warning is displayed if the approximation is
+much wider than the posterior, which can happen when an offset is not on the scale of the link, such as a duration instead of its
+logarithm in a model of counts: the intervals of the curves and predictions are then less accurate.
 
 .. _binomial-gam-priors:
 
@@ -529,13 +531,23 @@ contribute more than 0.4 to :math:`p_{\text{WAIC}}`; their number is displayed.
   ratio of the posterior density to the density of the *t* (Magnusson, Andersen, Jonasson & Vehtari, 2019). As a result, they represent
   the posterior itself and not its normal approximation, whose LOO-IC is too low if an outcome is rare (by 3 with one success in ten
   observations). If the Pareto :math:`k` of an observation is too high, as for the only success of a level, the posterior without this
-  observation is sampled in turn (for 20 observations at most). The priors remain those of the model. In large data sets (more
-  than 5,000 observations), 1000 draws from the normal approximation are used instead: a low :math:`k` then says nothing about a level
-  that contains very few successes or events.
+  observation is sampled in turn (for 20 observations at most). The priors remain those of the model.
 
-  The standard deviations and the credible intervals of the coefficients of these models also come from the weighted draws. A sample of
-  them (8,000 at most) is kept with the model for the predictions and the post-hoc tests, whose bounds may therefore differ slightly from
-  those of the coefficients: by about 0.03 posterior standard deviations, and 0.12 at most, in tests with 21 to 45 observations.
+  These draws are always used in data sets of up to 5,000 observations. In larger ones, they are only used if the normal approximation
+  of the coefficients is not accurate enough. Its error is predicted at the mode from the third and fourth derivatives of the
+  log-likelihood (a Cornish–Fisher expansion of the quantiles), for each coefficient and for the fitted values of the 16 observations
+  that rest on the least information. The draws are used if a bound of a 95% credible interval is predicted to be off by more than
+  0.05 posterior standard deviations. This is the case, for instance, if a level of a factor contains fewer than about 110 events in a
+  Poisson model, or fewer than 23 observations in a binomial model whose two outcomes are equally frequent (more if one of them is
+  rare). Otherwise, the normal approximation is kept for the coefficients, and WAIC and LOO-IC are computed from 1000 draws from it. In
+  tests against exact posteriors, the bounds of the models for which the approximation was kept were within 0.05 posterior standard
+  deviations of the exact ones, and the standard deviations within 2%.
+
+  The means, the standard deviations and the credible intervals of the coefficients of these models also come from the weighted draws.
+  If the posterior is far from the normal approximation, as is the case with separated data unless the prior is narrow, the draws are
+  first adapted to the posterior. If the normal approximation is kept, its mean is adjusted for skewness. A sample of the draws (8,000 at
+  most) is kept with the model for the predictions and the post-hoc tests, whose bounds may therefore differ slightly from those of the
+  coefficients: by about 0.03 posterior standard deviations, and 0.12 at most, in tests with 21 to 45 observations.
 - For the other models, each observation is removed analytically from the approximation of the posterior (Vehtari, Mononen, Tolvanen, Sivula
   & Winther, 2016). There is no Pareto :math:`k`; instead, the observations for which the approximation may fail are flagged.
 

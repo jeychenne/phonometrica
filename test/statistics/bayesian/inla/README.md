@@ -129,8 +129,12 @@ error of the reference:
 | `inla_tolerance()` | R-INLA | bounds: 0.15 SD |
 | `default_tolerance()` | Stan (R5) | Monte Carlo error: 0.07 (mean), 0.05 (SD), 0.15 (bounds) |
 
-One gap has a limit of its own, stated in `test_glmm.phon`: the upper bound of
-the child SD in R5 (0.27 SD below Stan's).
+WAIC follows the rule of LOO-IC and WAIC of the same suite.
+
+The known gaps listed by the run for these tests are errors or differences of
+R-INLA, not of the engine: WAIC, p_WAIC and the residual SD of the two GAMs, whose
+smooths are not the same in the two programs, and WAIC of G1, 222.03 in R-INLA
+for an exact value of 223.43 (importance sampling) and 223.55 in the engine.
 
 ## Accuracy of R-INLA on these models
 

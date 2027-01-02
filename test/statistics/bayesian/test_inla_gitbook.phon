@@ -33,12 +33,13 @@ import bayes_assert
 
 var GITBOOK = load_reference(resolve_sibling("reference_inla_gitbook.json"))["models"]
 
-# Limits on the criteria. Measured: log marginal 0.0003 with one or two SDs, 0.10 in `eggs` (four, sampled). WAIC and LOO-IC are exact
+# Limits on the criteria. Measured: log marginal 0.0003 with one or two SDs, 0.10 in `eggs` (four, sampled), a known gap just beyond the
+# target of the suite (0.1). WAIC and LOO-IC are exact
 # in the Gaussian models without random effects (the references stop at a weight of 1e-9 in the residual SD: 0.0025 in `nhanes`), and
-# come from weighted draws in the Poisson ones: 0.67 in `bei_fixed`.
+# come from weighted draws in the Poisson ones: 0.20 at most on 2027-01-02.
 var LOGM_TOL = 0.005
-var LOGM_TOL_SAMPLED = 0.2
-var CRITERIA_TOL = 1.5
+var LOGM_TOL_SAMPLED = {"eggs": 0.2}
+var CRITERIA_TOL = 1.0
 var CRITERIA_TOL_EXACT = 0.005
 
 local function check_block(tag as String, kind as String, ref_block as Object, names as List, means, sds, lower, upper, tol as Object)
@@ -93,11 +94,11 @@ local function check_model(tag as String, reference as Object)
 	var crit = reference["fit"]
 	if crit != null then
 		# Importance sampling of the reference (Poisson): about 0.02
-		var logm_tol = if m.log_marginal_se > 0 or reference["method"] == "quadrature" then LOGM_TOL_SAMPLED else LOGM_TOL end
-		check_within(tag & " log marginal", m.log_marginal, crit["log_marginal"], 1.0, 0.0, logm_tol)
+		var logm_tol = if m.log_marginal_se > 0 or reference["method"] == "quadrature" then get(LOGM_TOL_SAMPLED, tag, null) else LOGM_TOL end
+		check_log_marginal(tag & " log marginal", m.log_marginal, crit["log_marginal"], guard = logm_tol)
 		var criteria_tol = if reference["family"] == "gaussian" and reference["sd"] == null then CRITERIA_TOL_EXACT else CRITERIA_TOL end
-		check_within(tag & " WAIC", m.waic, crit["waic"], 1.0, 0.0, criteria_tol)
-		check_within(tag & " LOO-IC", m.loo_ic, crit["loo_ic"], 1.0, 0.0, criteria_tol)
+		check_criterion(tag & " WAIC", m, "waic", crit["waic"], null, guard = criteria_tol)
+		check_criterion(tag & " LOO-IC", m, "loo", crit["loo_ic"], null, guard = criteria_tol)
 	end
 end
 
@@ -130,8 +131,8 @@ local function check_mixture(label as String, w as List, means as List, sds as L
 		v += w[i] * (sds[i] ^ 2 + (x - mu) ^ 2)
 	end
 	var expected = WEIBULL[label]
-	check_within("Weibull {label} mean", mu, expected[1], 1.0, 0.0, 0.06 * expected[2])
-	check_within("Weibull {label} sd", sqrt(v), expected[2], 1.0, 0.0, 0.06 * expected[2])
+	check_posterior("Weibull {label} mean", "mean", mu, expected[1], expected[2], default_tolerance(), guard = 0.06)
+	check_posterior("Weibull {label} sd", "sd", sqrt(v), expected[2], expected[2], default_tolerance(), guard = 0.06)
 end
 
 local function check_weibull()

@@ -1,0 +1,200 @@
+# =====================================================================
+# test_glm_cells.phon — binomial and Poisson models without random
+# effects whose predictors are the indicators of separate cells
+# (external review of 2027-01-02).
+#
+# In y ~ 0 + a + b, with a and b the indicators of two sets of rows and
+# independent normal priors, the posterior of each coefficient depends on
+# its own cell only, and is known exactly (one-dimensional quadrature:
+# gen_reference_glm_cells.py, reference_glm_cells.json). A summary of a
+# that changes with the rows or with the prior of b is an error of the
+# engine, whatever the data.
+#
+#   separated    A cell of 20 rows without an event, under N(0, 5^2),
+#                N(0, 10^2) and N(0, 20^2). The table took its SD and its
+#                bounds from the weighted draws, but its mean from the
+#                expansion at the mode: -6.459, -12.056 and -24.681 for exact
+#                means of -6.218, -10.260 and -18.239 (0.09, 0.33 and 0.56
+#                exact SD), while the mean of get_draws() was right. The mean
+#                of the table is now that of the draws, whether they are
+#                adapted to the posterior (the last two priors) or not.
+#   independent  Beside that cell, a cell with one event in 20 rows, under
+#                N(0, 5^2): its exact mean is -3.261 whatever the prior of
+#                the first. The bound on the expansion scaled the corrections
+#                of all the coefficients: the mean went from -3.223 to -2.967
+#                as the SD of the prior of the other cell went from 5 to 50.
+#   invariance   A cell under N(0, 5^2) beside a second one with as many
+#                ones as zeros, which brings the data to 5,000, 5,001 and
+#                20,000 rows. Above 5,000 rows the engine kept the normal
+#                approximation whatever the data: with one event in 20 rows,
+#                the SD went from 1.136 to 0.957 and the lower bound from
+#                -5.947 to -5.100 between 5,000 and 5,001 rows (exact: 1.138
+#                and -5.922), without a warning, and LOO-IC was 1.2 too low.
+#                The method now follows the posterior, not the number of rows
+#                (bayesian_adjust in bayesian.cpp): the weighted draws where
+#                the normal approximation would miss a bound by more than
+#                0.05 SD. Three cells:
+#                  rare      1 event in 20 rows;
+#                  balanced  10 events in 20 rows: no skewness in a binomial
+#                            model, yet the normal approximation has its SD
+#                            2.4 % low and its bounds 0.055 SD off;
+#                  large     200 events in 400 rows: close to normal, so that
+#                            the normal approximation is kept above 5,000
+#                            rows, as the 1,000 draws of its criteria show
+#                            (a threshold of 0.67 for the Pareto k).
+#
+# Rules (not the gaps measured, which are given for the record). They are
+# the targets of this test, tighter than those of the suite, and no check has
+# a wider guard:
+#   * a mean or a bound, against the exact one: 0.05 exact SD; an SD: 3 %;
+#     LOO-IC: 0.3 (measured: 0.002 for the means of the separated cells; in
+#     the invariance, 0.004 for a mean, 0.036 for a bound, 0.16 % for an SD
+#     and 0.16 for LOO-IC; before the change, 0.76 for a bound, 16.5 % for an
+#     SD and 1.18 for LOO-IC);
+#   * the mean of 50,000 draws of get_draws(), against the mean of the
+#     table: 0.05 SD, four standard errors of that mean (the 8,000 draws
+#     kept by the fit, drawn 50,000 times; measured: 0.016);
+#   * the mean of the second cell under the four priors of the first:
+#     within 0.02 exact SD of each other (measured: 0.002);
+#   * the summaries of the rare and of the balanced cell at the three sizes:
+#     within 0.02 exact SD of each other, 2 % for the SD (measured: 0.0007;
+#     before the change, 0.78). The large cell is left out of this rule: it
+#     takes the draws at 5,000 rows and the normal approximation above, whose
+#     bounds are 0.036 SD off where those of the draws are 0.014 SD off.
+# =====================================================================
+
+import stat_assert
+import bayes_assert
+
+var GC_REF = load_reference(resolve_sibling("reference_glm_cells.json"))
+# The rule of the suite for exact references, with the targets of this test.
+var GC_RULE = exact_tolerance()
+GC_RULE["mean_k"] = 0.05
+GC_RULE["sd_k"] = 0.03
+GC_RULE["lo_k"] = 0.05
+GC_RULE["hi_k"] = 0.05
+var GC_LOO_TOL = 0.3
+var GC_DRAWS_TOL = 0.05
+var GC_SPREAD_TOL = 0.02
+var GC_DRAWS = 50000
+var gc_files = []
+
+# Writes the rows of the two cells (lists of responses) and returns the path of the file.
+function gc_write(name as String, rows_a as List, rows_b as List)
+    var path = join_path(get_temp_directory(), "phon_glm_cells_" & name & ".tsv")
+    var f = File(path, "w")
+    write_line(f, "y\ta\tb")
+    for y in rows_a do
+        write_line(f, y & "\t1\t0")
+    end
+    for y in rows_b do
+        write_line(f, y & "\t0\t1")
+    end
+    close(f)
+    append(gc_files, path)
+    return path
+end
+
+function gc_fit(path as String, family as String, sd_a as Number, sd_b as Number)
+    var p = Prior()
+    set_fixed(p, "a", 0, sd_a)
+    set_fixed(p, "b", 0, sd_b)
+    return fit("y ~ 0 + a + b", load(path), family, p)
+end
+
+function gc_mean(x)
+    return sum(x) / len(x)
+end
+
+start_section("BINOMIAL AND POISSON MODELS, SEPARATE CELLS: MEAN OF A SEPARATED CELL (EXACT REFERENCES)")
+var gc_zeros = [0 for i = 1 to 20]
+var gc_half = [i mod 2 for i = 1 to 40]
+var gc_one = [if i == 1 then 1 else 0 end for i = 1 to 20]
+var gc_separated = gc_write("separated", gc_zeros, gc_half)
+var gc_couple = gc_write("couple", gc_zeros, gc_one)
+
+for family in ["binomial", "poisson"] do
+    # The cell without an event: the table against the exact mean and against the draws.
+    var sep = GC_REF["separated"]
+    for k, s in sep["prior_sd"] do
+        var rf = sep[family][k]
+        var m = gc_fit(gc_separated, family, s, 5)
+        var label = "{family}, 20 rows without an event, prior SD {s}"
+        check_posterior(label & ": mean against the exact mean", "mean", m.posterior_mean[1], rf["mean"], rf["sd"], GC_RULE)
+        set_seed(2984)
+        var draws = get_draws(m, GC_DRAWS)
+        check_in_units(label & ": mean of the draws against the table", gc_mean(get_column(draws, "a")), m.posterior_mean[1], m.posterior_sd[1], GC_DRAWS_TOL, kind = "mean")
+    end
+
+    # The other cell does not follow the prior of the first.
+    var ind = GC_REF["independent"]
+    var rf = ind[family]
+    var lowest = inf
+    var highest = -inf
+    for s in ind["other_prior_sd"] do
+        var m = gc_fit(gc_couple, family, s, ind["prior_sd"])
+        check_posterior("{family}, one event in 20 rows, prior SD of the other cell {s}: mean against the exact mean", "mean", m.posterior_mean[2], rf["mean"], rf["sd"], GC_RULE)
+        lowest = min(lowest, m.posterior_mean[2])
+        highest = max(highest, m.posterior_mean[2])
+    end
+    check_in_units("{family}, one event in 20 rows: same mean under the four priors of the other cell", highest, lowest, rf["sd"], GC_SPREAD_TOL, kind = "mean")
+end
+end_section()
+
+start_section("BINOMIAL AND POISSON MODELS, SEPARATE CELLS: THE SAME POSTERIOR WHATEVER THE NUMBER OF ROWS (EXACT REFERENCES)")
+var gc_inv = GC_REF["invariance"]
+
+# The largest and the smallest value of a list.
+function gc_range(values as List)
+    var lowest = inf
+    var highest = -inf
+    for v in values do
+        lowest = min(lowest, v)
+        highest = max(highest, v)
+    end
+    return [lowest, highest]
+end
+
+for name in ["rare", "balanced", "large"] do
+    var rows = gc_inv["cells"][name][1]
+    var events = gc_inv["cells"][name][2]
+    var paths = []
+    for n in gc_inv["sizes"] do
+        append(paths, gc_write("{name}_{n}", [if i <= events then 1 else 0 end for i = 1 to rows], [i mod 2 for i = 1 to n - rows]))
+    end
+    for family in ["binomial", "poisson"] do
+        var rf = gc_inv[family][name]
+        var sd = rf["sd"]
+        var summaries = {"mean": [], "SD": [], "lower bound": [], "upper bound": []}
+        for k, n in gc_inv["sizes"] do
+            var m = gc_fit(paths[k], family, gc_inv["prior_sd"], gc_inv["prior_sd"])
+            var label = "{family}, {events} events in {rows} rows, {n} rows in all"
+            check_posterior(label & ": mean", "mean", m.posterior_mean[1], rf["mean"], sd, GC_RULE)
+            check_posterior(label & ": SD", "sd", m.posterior_sd[1], sd, sd, GC_RULE)
+            check_posterior(label & ": lower bound", "lower", m.ci_lower[1], rf["lower"], sd, GC_RULE)
+            check_posterior(label & ": upper bound", "upper", m.ci_upper[1], rf["upper"], sd, GC_RULE)
+            check_criterion(label & ": LOO-IC", m, "loo", rf["loo_ic"][k], null, guard = GC_LOO_TOL)
+            record_condition(label & ": no warning", m.warning == "", detail = m.warning)
+            if name == "large" and n > 5000 then
+                # 1000 draws of the normal approximation: the threshold of k is that of 1000 draws.
+                record_condition(label & ": the normal approximation is kept", m.pareto_k_threshold < 0.69, detail = "threshold of the Pareto k " & m.pareto_k_threshold)
+            end
+            append(summaries["mean"], m.posterior_mean[1])
+            append(summaries["SD"], m.posterior_sd[1])
+            append(summaries["lower bound"], m.ci_lower[1])
+            append(summaries["upper bound"], m.ci_upper[1])
+        end
+        if name != "large" then
+            for what in ["mean", "SD", "lower bound", "upper bound"] do
+                var range = gc_range(summaries[what])
+                var kind = if what == "SD" then "sd" elsif what == "mean" then "mean" elsif what == "lower bound" then "lower" else "upper" end
+                check_in_units("{family}, {events} events in {rows} rows, the three sizes: same {what}", range[2], range[1], sd, GC_SPREAD_TOL, kind = kind)
+            end
+        end
+    end
+end
+end_section()
+
+for path in gc_files do
+    remove_file(path)
+end

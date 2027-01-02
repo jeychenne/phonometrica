@@ -45,11 +45,7 @@ var sat_traj = load(resolve_data_path("gam_satterthwaite/traj.tsv"))
 var sat_traj_shuffled = load(resolve_data_path("gam_satterthwaite/traj_shuffled.tsv"))
 
 function sat_true(label as String, cond as Boolean)
-    if cond then
-        record_pass()
-    else
-        record_fail(label)
-    end
+    record_condition(label, cond)
 end
 
 # A relative tolerance on |expected| itself.
