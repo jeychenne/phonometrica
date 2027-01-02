@@ -66,6 +66,10 @@ If you use Phonometrica in your research, please cite:
 
 > Eychenne, Julien & Léa Courdès-Murphy (2025). Annotation et analyse de données sociophonologiques sur grands corpus : présentation de la plateforme Phonometrica. In Wim Remysen & Hélène Blondeau (eds.) *(Re)donner la parole aux corpus montréalais : Regards rétrospectifs et prospectifs*. Montreal: Presses Universitaires de Montréal, pp. 255–270.
 
+Please also mention the version that you used and the address of the website. The software itself can be cited as follows:
+
+> Eychenne, Julien & Léa Courdès-Murphy (2027). *Phonometrica* [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25868879. Available at https://www.phonometrica-ling.org/
+
 ## License
 
 Phonometrica is free software distributed under the terms of the [GNU General Public License](LICENSE), version 3 or later.
