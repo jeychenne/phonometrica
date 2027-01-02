@@ -56,6 +56,10 @@ this, the negative binomial family adds a parameter :math:`\theta`, such that th
 A small :math:`\theta` indicates strong overdispersion. If the data are not overdispersed, :math:`\theta` reaches its upper
 limit (:math:`10^6`) and a warning recommends the Poisson model, which is simpler.
 
+These two families are intended for counts without a fixed maximum. If each occurrence is one of two possible outcomes, such as the
+deletion or the realization of a schwa, use the **Binary** outcome with one row per observation instead. If the counts come from
+recordings of different lengths, add the logarithm of the duration as an :ref:`offset <stat-offset>`.
+
 **Proportions.** The beta family (Ferrari & Cribari-Neto, 2004) is appropriate for continuous proportions, such as the proportion of a fricative that is
 voiced. It does not allow values of exactly 0 or 1. If there are any, a common solution is to compress the data slightly
 with :math:`(y(n - 1) + 0.5)/n`, where :math:`n` is the number of observations (Smithson & Verkuilen, 2006). Values that are

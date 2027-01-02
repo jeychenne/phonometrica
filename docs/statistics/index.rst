@@ -131,7 +131,7 @@ Two other groups of settings appear below the formula if they apply to the model
      - Number of pauses in a turn
    * - **Overdispersed count**
      - Counts with extra variability
-     - Number of schwas deleted by each speaker
+     - Number of hesitations produced by each speaker
    * - **Proportion**
      - Values strictly between 0 and 1
      - Proportion of voicing in a fricative
