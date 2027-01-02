@@ -67,7 +67,7 @@ If you use Phonometrica in your research, please cite both the chapter and the s
 
 > Eychenne, Julien & Léa Courdès-Murphy (2025). Annotation et analyse de données sociophonologiques sur grands corpus : présentation de la plateforme Phonometrica. In Wim Remysen & Hélène Blondeau (eds.) *(Re)donner la parole aux corpus montréalais : Regards rétrospectifs et prospectifs*. Montreal: Presses Universitaires de Montréal, pp. 255–270.
 
-> Eychenne, Julien & Léa Courdès-Murphy (2027). *Phonometrica* (version X.Y.Z) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25868879. Available at https://www.phonometrica-ling.org/
+> Eychenne, Julien & Léa Courdès-Murphy (2027). *Phonometrica* (version X.Y.Z) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25868879. Available at https://www.phonometrica-ling.org
 
 Replace X.Y.Z with the version that you used. If you can only cite one reference, please cite the chapter, and give the version and the address of the website in the text or in a footnote.
 
