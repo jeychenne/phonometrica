@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use Phonometrica in your research, please cite the publication below."
+message: "If you use Phonometrica in your research, please cite both the publication below and the software."
 title: Phonometrica
 abstract: An open platform for annotating and analyzing speech corpora.
 type: software

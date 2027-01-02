@@ -8,11 +8,12 @@
 {% block main %}
 <div class="page-intro">
   <h1>Citing Phonometrica</h1>
-  <p>If you use Phonometrica in your work, please cite the following chapter. You may cite the
-    <a href="#software">software</a> as well.</p>
+  <p>If you use Phonometrica in your work, please cite both the chapter and the software, for instance
+    “Phonometrica (Eychenne &amp; Courdès-Murphy 2025, {{ release.date[-4:] }})”.</p>
 </div>
 
 <section class="reading">
+  <h2>Chapter</h2>
   <p class="citation">Eychenne, Julien &amp; Léa Courdès-Murphy (2025). Annotation et analyse de données
     sociophonologiques sur grands corpus : présentation de la plateforme Phonometrica. In Wim Remysen &amp; Hélène
     Blondeau (eds.), <em>(Re)donner la parole aux corpus montréalais : Regards rétrospectifs et prospectifs</em>.
@@ -27,12 +28,6 @@
   year      = {2025},
   pages     = {255--270}
 }') }}
-
-  <h2>Mention in the text</h2>
-  <p>Please also mention the version number and the address of the website in your text, so that others can find the
-    program and reproduce your results. For instance:</p>
-  <p class="citation">The analyses were carried out with Phonometrica {{ release.version }}
-    (https://www.phonometrica-ling.org/; Eychenne &amp; Courdès-Murphy 2025).</p>
 
   <h2 id="software">Software</h2>
   <p class="citation">Eychenne, Julien &amp; Léa Courdès-Murphy ({{ release.date[-4:] }}). <em>Phonometrica</em> (version
@@ -50,6 +45,10 @@
 }') }}
   <p>This DOI is the same for all versions and leads to the latest one. The DOI of each version is displayed on the same
     page.</p>
+
+  <h2>Single reference</h2>
+  <p>If you can only cite one reference, please cite the chapter, and give the version and the address of the website in
+    the text or in a footnote, for instance “Phonometrica {{ release.version }} (https://www.phonometrica-ling.org/)”.</p>
 
   <h2>Earlier paper</h2>
   <p class="citation">Eychenne, Julien &amp; Léa Courdès-Murphy (2019). Phonometrica: an open platform for the analysis of

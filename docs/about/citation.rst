@@ -3,31 +3,29 @@
 Citation
 ========
 
-To cite Phonometrica, please use the following reference [EYC2025]_:
+If you use Phonometrica in your work, please cite both the chapter and the software, for instance "Phonometrica (Eychenne &
+Courdès-Murphy 2025, 2027)". The chapter is the following [EYC2025]_:
 
 .. [EYC2025] Eychenne, Julien & Léa Courdès-Murphy (2025). Annotation et analyse de données sociophonologiques sur
    grands corpus : présentation de la plateforme Phonometrica. In Wim Remysen & Hélène Blondeau (eds.) *(Re)donner la
    parole aux corpus montréalais : Regards rétrospectifs et prospectifs*. Montreal: Presses Universitaires de Montréal,
    pp. 255–270.
 
-You may also cite the earlier conference paper [EYC2019]_:
-
-.. [EYC2019] Eychenne, Julien & Léa Courdès-Murphy (2019). Phonometrica: an open platform for the analysis of speech
-   corpora. *Proceedings of the Seoul International Conference on Speech Sciences 2019*, Seoul National University,
-   pp. 107–108.
-
-Please also mention the version that you used and the address of the website in your text, so that others can find the program
-and reproduce your results. For instance:
-
-   The analyses were carried out with Phonometrica |release| (https://www.phonometrica-ling.org/; Eychenne & Courdès-Murphy
-   2025).
-
-This manual describes version |release|, which can be cited as follows:
+This manual describes version |release| of the software, which can be cited as follows:
 
    Eychenne, Julien & Léa Courdès-Murphy (2027). *Phonometrica* (version |release|) [Computer software]. Zenodo.
    https://doi.org/10.5281/zenodo.25868879. Available at https://www.phonometrica-ling.org/
 
 This DOI is the same for all versions and leads to the latest one. The DOI of each version is displayed on the same page.
+
+If you can only cite one reference, please cite the chapter, and give the version and the address of the website in the text or
+in a footnote, for instance "Phonometrica |release| (https://www.phonometrica-ling.org/)".
+
+You may also cite the earlier conference paper [EYC2019]_:
+
+.. [EYC2019] Eychenne, Julien & Léa Courdès-Murphy (2019). Phonometrica: an open platform for the analysis of speech
+   corpora. *Proceedings of the Seoul International Conference on Speech Sciences 2019*, Seoul National University,
+   pp. 107–108.
 
 .. _cite-methods:
 
