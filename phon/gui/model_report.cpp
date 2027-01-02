@@ -378,7 +378,7 @@ ReportBlockPtr reliabilityCard(const std::vector<const stats::Model *> &models, 
 		if (d.n == 0 && d.n_flagged_of > 0)
 		{
 			with_flags = true;
-			// Without draws (mixed models): flagged observations in place of k.
+			// Without draws (Gaussian and mixed models): flagged observations in place of k.
 			QStringList value;
 			value << (!std::isfinite(models[i]->loo_ic) ? tr("LOO-IC could not be computed")
 			          : d.flagged > 0 ? tr("%1 of %2 observations flagged").arg(d.flagged).arg(d.n_flagged_of)

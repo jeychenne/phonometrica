@@ -7,9 +7,8 @@
 #     by WAIC, and so named the wrong model as the better one when it was
 #     the second argument;
 #   A6-F2, F12: Pareto k near 0 whatever the data (tools/test_psis.cpp
-#     compares psis.hpp with loo on fixed matrices; here two fits, against
-#     loo 2.8.0 on the draws of the fit, values below), its threshold, the
-#     pointwise p_WAIC;
+#     compares psis.hpp with loo on fixed matrices), its threshold, the
+#     pointwise p_WAIC, and what the comparison says about them;
 #   A6-F8: models fitted to different rows are an error;
 #   A6-F10: a note when models with random effects differ in their fixed
 #     part;
@@ -138,32 +137,22 @@ var copy = load(resolve_data_path("model_comparison/nesting_complete.tsv"))
 c = bayes_comparison(mz1, fit("y ~ z1", copy, Prior()))
 check("the same rows in another table: no difference", c["delta_waic"], 0.0, 0.0, 0.000001)
 
-# ── Pareto k and p_WAIC (A6-F2, F12) ──────────────────────────────────
-# loo::loo(r_eff = 1) and waic() of loo 2.8.0 on the matrix of pointwise
-# log-likelihoods of each fit. The draws come from the engine: the
-# tolerances leave room for another compiler.
-function check_loo(tag as String, m, k_max as Number, k_above as Number, looic as Number, p_above as Number)
-    check(tag & " threshold", m.pareto_k_threshold, 2 / 3, 0.0, 0.000000000001)
-    check(tag & " largest k", max(m.pareto_k), k_max, 0.0, 0.02)
-    check(tag & " LOO-IC", m.loo_ic, looic, 0.0, 0.05)
-    var above = 0
-    var p = 0
-    var p_sum = 0
-    for i = 1 to m.nobs do
-        if m.pareto_k[i] > m.pareto_k_threshold then
-            above = above + 1
-        end
-        if m.p_waic_i[i] > 0.4 then
-            p = p + 1
-        end
-        p_sum = p_sum + m.p_waic_i[i]
-    end
-    check(tag & " k above the threshold", above, k_above, 0.0, 2)
-    check(tag & " p_WAIC above 0.4", p, p_above, 0.0, 2)
-    check(tag & " sum of the pointwise p_WAIC", p_sum, m.p_waic, 0.0000000001, 0.0)
-end
+# ── Pareto k, flags and p_WAIC (A6-F2, F12) ───────────────────────────
+# A Gaussian model without random effects has exact criteria, whatever the
+# outliers (test_gaussian_loo.phon): no Pareto k, one flag per observation, and
+# the influence of the outlier shows in p_WAIC. (The draws used until
+# 2027-01-01 gave a LOO-IC of 128.1, and a largest k of 1.83.) The values are
+# those of the fit on 2027-01-01.
 var outlier = fit("y ~ x", load(resolve_data_path("model_comparison/outlier.tsv")), Prior())
-check_loo("an outlier", outlier, 1.8313, 2, 128.0728, 2)
+check("an outlier: LOO-IC", outlier.loo_ic, 145.71616, 0.0, 0.0001)
+expect_true("an outlier: no Pareto k, no flag", len(outlier.pareto_k) == 0 and len(outlier.loo_flagged) == outlier.nobs and sum(outlier.loo_flagged) == 0)
+var above = 0
+for i = 1 to outlier.nobs do
+    if outlier.p_waic_i[i] > 0.4 then
+        above = above + 1
+    end
+end
+check_int("an outlier: p_WAIC above 0.4", above, 2)
 # A Poisson model with (1 | g) and observations that are sensitive to the
 # coefficients has WAIC and LOO from weighted draws in which the effects of the
 # groups are integrated over (GroupPass::sample): one Pareto k per
@@ -186,9 +175,14 @@ var gam = fit("y ~ s(x) + s(g, bs=re)", d, Prior())
 expect_true("a GAM: no Pareto k without draws", len(gam.pareto_k) == 0 and len(gam.loo_flagged) == gam.nobs)
 expect_true("a GAM: the summary says it", contains(comparison_text(gam, gam), "LOO-IC without draws:"))
 text = comparison_text(outlier, outlier)
+expect_true("without draws: said", contains(text, "LOO-IC without draws: no observation flagged (good)"))
+expect_true("WAIC unreliable, LOO-IC reliable: said", contains(text, "2 of 30 observations above 0.4: WAIC may be unreliable; prefer LOO-IC"))
+# A GAM whose criteria come from plain draws, with a largest k of 0.90
+var plain_draws = fit("cnt ~ s(x) + s(g, bs=re)", load(resolve_data_path("model_comparison/few_per_group.tsv")), "negbin", Prior())
+check("plain draws: threshold of k", plain_draws.pareto_k_threshold, 2 / 3, 0.0, 0.000000000001)
+expect_true("plain draws: a Pareto k above the threshold", max(plain_draws.pareto_k) > plain_draws.pareto_k_threshold)
+text = comparison_text(plain_draws, plain_draws)
 expect_true("unreliable: said", contains(text, "LOO-IC may be unreliable, and so may WAIC"))
 expect_true("unreliable: WAIC not advised", not contains(text, "consider WAIC"))
-text = comparison_text(worse, worse)
-expect_true("reliable: said", contains(text, "Model 1: Pareto k: all 240 observations below 0.67 (good)"))
 
 end_section()

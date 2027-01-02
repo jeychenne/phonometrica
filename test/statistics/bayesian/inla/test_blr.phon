@@ -12,7 +12,8 @@
 #
 # Tolerances: inla_tolerance(), in units of the posterior SD. The priors are
 # the same in both programs, and so is the model: on 26/12/2026 no summary
-# differed by more than 0.05 posterior SD, residual SD included.
+# differed by more than 0.05 posterior SD, residual SD included. WAIC is
+# calculated without draws: on 01/01/2027, the largest gap was 0.05.
 # =====================================================================
 
 import stat_assert
@@ -30,6 +31,8 @@ var refs = refs_root["models"]
 start_section("BAYESIAN BLR (Ch3 INLA-reference)")
 
 var tol_inla = inla_tolerance()
+tol_inla["waic_abs"] = 0.2
+tol_inla["waic_se_mult"] = 0.0
 
 # ── B1, B2 usair (Gaussian) ──────────────────────────────────────
 var d1 = load(DATA_USAIR)

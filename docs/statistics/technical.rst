@@ -515,9 +515,12 @@ WAIC, LOO-IC and marginal likelihood
 predictive density and :math:`p_{\text{WAIC}}` the effective number of parameters. It is not reliable if some observations
 contribute more than 0.4 to :math:`p_{\text{WAIC}}`; their number is displayed.
 
-**LOO-IC** is computed with one of two methods:
+**LOO-IC** is computed with one of three methods:
 
-- For Gaussian, binomial and Poisson models without random effects, it is computed from draws with Pareto-smoothed
+- For Gaussian models without random effects or smooth terms, LOO-IC and WAIC are exact. If the residual standard deviation is known, the
+  density of an observation given the others has a closed form. It is then integrated over the residual standard deviation, as the
+  coefficients are. The result is the same as if the model were fitted again without each observation, even if the observation is an outlier.
+- For binomial and Poisson models without random effects, it is computed from draws with Pareto-smoothed
   importance sampling, as in the R package ``loo`` (Vehtari, Gelman & Gabry, 2017). It is reliable if the Pareto :math:`k` of all the
   observations is below 0.7, or 0.67 if only 1000 draws are used (Vehtari et al., 2024). Some GAMs that are far from normal also use
   this method.
@@ -536,8 +539,16 @@ contribute more than 0.4 to :math:`p_{\text{WAIC}}`; their number is displayed.
 - For the other models, each observation is removed analytically from the approximation of the posterior (Vehtari, Mononen, Tolvanen, Sivula
   & Winther, 2016). There is no Pareto :math:`k`; instead, the observations for which the approximation may fail are flagged.
 
+  In linear mixed models and Gaussian GAMs, the distribution of an observation given the others is exact if the hyperparameters are known, and
+  the values of the hyperparameters are weighted again to remove the observation. This is not enough for an outlier: the residual standard
+  deviation would be much smaller without it, and LOO-IC would be too low. In this case, the posterior of the hyperparameters is integrated
+  again without the outlier, and the density of the latter is the ratio of the two marginal likelihoods. The result is the same as if the
+  model were fitted again without this observation, with the same priors. If this would take too long, because there are many outliers in a
+  large data set, the remaining ones are flagged. Very large Gaussian GAMs (e.g. more than 50,000 observations and 150 coefficients) use 1000 draws
+  instead.
+
 Binomial, Poisson and negative binomial models with one random term, including GAMs with a single smooth of the form ``s(Speaker, bs=re)``,
-combine the two methods. The random effects are integrated by quadrature. If the model predicts all the observations well, the coefficients
+combine the last two methods. The random effects are integrated by quadrature. If the model predicts all the observations well, the coefficients
 are also integrated by quadrature, and the observations are flagged as above. If the probability of some observations depends strongly on the
 coefficients, as is often the case with several predictors and a few hundred observations, WAIC and LOO-IC are instead computed from 1,000 to
 8,000 draws of the coefficients and the standard deviation of the random effects, weighted as above. The Pareto :math:`k` of each

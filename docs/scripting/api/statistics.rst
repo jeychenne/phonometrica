@@ -839,7 +839,7 @@ Bayesian criteria
    * - ``log_marginal``, ``log_marginal_se``
      - Log marginal likelihood, from which the Bayes factors are calculated, and its Monte Carlo error (0 if there was no sampling)
    * - ``pareto_k``, ``pareto_k_threshold``
-     - Reliability of LOO-IC for each observation: it is doubtful if some values exceed the threshold. These fields only exist if LOO-IC was calculated from draws: Gaussian, binomial and Poisson models without random effects or smooth terms, many binomial, Poisson and negative binomial models with one random term, those with several random terms, and some GAMs.
+     - Reliability of LOO-IC for each observation: it is doubtful if some values exceed the threshold. These fields only exist if LOO-IC was calculated from draws: binomial and Poisson models without random effects or smooth terms, many binomial, Poisson and negative binomial models with one random term, those with several random terms, and some GAMs.
    * - ``loo_flagged``
      - For the other models: 1 for the observations whose contribution to LOO-IC is doubtful
    * - ``p_waic_i``

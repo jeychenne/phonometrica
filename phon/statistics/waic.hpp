@@ -155,6 +155,59 @@ inline double pointwise_loglik_at(double y, double eta, double mu, const String 
 }
 
 
+// WAIC, its standard error and the pointwise values of the model from the log
+// pointwise predictive density and the contribution to p_waic of every
+// observation.
+inline void set_waic_totals(Model &model, const std::vector<double> &lppd_i, const std::vector<double> &pwaic_i)
+{
+	const intptr_t n = (intptr_t) lppd_i.size();
+
+	// Aggregate.
+	double total_lppd = 0;
+	double total_pwaic = 0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		total_lppd += lppd_i[i];
+		total_pwaic += pwaic_i[i];
+	}
+
+	double waic_val = -2.0 * (total_lppd - total_pwaic);
+
+	// SE(WAIC) = sqrt(n * Var_i(2 * (lppd_i - pwaic_i)))
+	std::vector<double> elpd_i(n);
+	double mean_elpd = 0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		elpd_i[i] = 2.0 * (lppd_i[i] - pwaic_i[i]);
+		mean_elpd += elpd_i[i];
+	}
+	mean_elpd /= n;
+
+	double var_elpd = 0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		double d = elpd_i[i] - mean_elpd;
+		var_elpd += d * d;
+	}
+	var_elpd /= (n - 1);  // sample variance
+
+	model.waic    = waic_val;
+	model.p_waic  = total_pwaic;
+	model.lppd    = total_lppd;
+	model.se_waic = std::sqrt(static_cast<double>(n) * var_elpd);
+
+	// Store per-observation elpd for proper SE(ΔWAIC) in model comparison, and
+	// the contributions to p_waic, which tell when WAIC is unreliable.
+	model.elpd_i.resize(n);
+	model.p_waic_i.resize(n);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		model.elpd_i[i] = lppd_i[i] - pwaic_i[i];
+		model.p_waic_i[i] = pwaic_i[i];
+	}
+}
+
+
 // =====================================================================
 // WAIC computation from a pointwise log-likelihood matrix
 // =====================================================================
@@ -250,49 +303,7 @@ inline void compute_waic_from_loglik(Model &model, const std::vector<double> &lo
 		pwaic_i[i] = var_ll;
 	});
 
-	// Aggregate.
-	double total_lppd = 0;
-	double total_pwaic = 0;
-	for (intptr_t i = 0; i < n; i++)
-	{
-		total_lppd += lppd_i[i];
-		total_pwaic += pwaic_i[i];
-	}
-
-	double waic_val = -2.0 * (total_lppd - total_pwaic);
-
-	// SE(WAIC) = sqrt(n * Var_i(2 * (lppd_i - pwaic_i)))
-	std::vector<double> elpd_i(n);
-	double mean_elpd = 0;
-	for (intptr_t i = 0; i < n; i++)
-	{
-		elpd_i[i] = 2.0 * (lppd_i[i] - pwaic_i[i]);
-		mean_elpd += elpd_i[i];
-	}
-	mean_elpd /= n;
-
-	double var_elpd = 0;
-	for (intptr_t i = 0; i < n; i++)
-	{
-		double d = elpd_i[i] - mean_elpd;
-		var_elpd += d * d;
-	}
-	var_elpd /= (n - 1);  // sample variance
-
-	model.waic    = waic_val;
-	model.p_waic  = total_pwaic;
-	model.lppd    = total_lppd;
-	model.se_waic = std::sqrt(static_cast<double>(n) * var_elpd);
-
-	// Store per-observation elpd for proper SE(ΔWAIC) in model comparison, and
-	// the contributions to p_waic, which tell when WAIC is unreliable.
-	model.elpd_i.resize(n);
-	model.p_waic_i.resize(n);
-	for (intptr_t i = 0; i < n; i++)
-	{
-		model.elpd_i[i] = lppd_i[i] - pwaic_i[i];
-		model.p_waic_i[i] = pwaic_i[i];
-	}
+	set_waic_totals(model, lppd_i, pwaic_i);
 }
 
 

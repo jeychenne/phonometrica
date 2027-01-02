@@ -1,0 +1,98 @@
+# =====================================================================
+# test_gaussian_loo.phon — WAIC and LOO-IC of Bayesian Gaussian models
+# without random effects, which are calculated without draws
+# (gaussian_waic_loo in bayesian.cpp).
+#
+# Given the priors, the density of an observation given the others is the
+# ratio of two marginal likelihoods, p(y) / p(y without row i): LOO-IC is
+# compared with the log marginal likelihoods of the fits without each row
+# in turn, which use none of its formulas. The cases are those where the
+# 1,000 draws used until 2027-01-01 were wrong: a few observations, an
+# outlier, a leverage close to 1, a row that alone determines a coefficient,
+# and one observation more than coefficients (the fits without a row have no
+# residual degree of freedom).
+#
+# Exact values of WAIC: test_inla_gitbook.phon.
+# =====================================================================
+
+import stat_assert
+
+# Priors that do not depend on the data, which the automatic ones do
+var PRIORS = Prior()
+set_fixed(PRIORS, 0, 30)
+set_fixed(PRIORS, "Intercept", 0, 1000)
+set_residual(PRIORS, "pc", 10, 0.01)
+
+# Largest gap measured on 2027-01-01: 0.0000006
+var TOL = 0.00001
+
+# The response is the column y, for the first `rows` rows. A row whose response is missing is left out of a fit.
+# `prefix`: start of the names of the added columns
+local function check_refits(tag as String, predictors as String, data as DataTable, rows as Integer, prefix as String)
+	var y = get_column(data, "y")
+	for i = rows + 1 to len(y) do
+		y[i] = nan
+	end
+	add_column(data, y, prefix & "0")
+	var m = fit("{prefix}0 ~ {predictors}", data, PRIORS)
+	check_int(tag & ": rows", m.nobs, rows)
+	var elpd = 0.0
+	for i = 1 to rows do
+		var value = y[i]
+		y[i] = nan
+		add_column(data, y, prefix & i)
+		y[i] = value
+		var reduced = fit("{prefix}{i} ~ {predictors}", data, PRIORS)
+		check_int("{tag}: rows without row {i}", reduced.nobs, rows - 1)
+		elpd += m.log_marginal - reduced.log_marginal
+	end
+	check(tag & ": LOO-IC against refits", m.loo_ic, -2 * elpd, 0.0, TOL)
+	check(tag & ": p_LOO", m.p_loo, m.lppd - elpd, 0.0, TOL)
+	check(tag & ": Monte Carlo error", m.mcse_loo, 0.0, 0.0, 0.0)
+	check_int(tag & ": Pareto k", len(m.pareto_k), 0)
+	check_int(tag & ": one flag per observation", len(m.loo_flagged), m.nobs)
+	check(tag & ": observations flagged", sum(m.loo_flagged), 0.0, 0.0, 0.0)
+	check(tag & ": sum of the pointwise p_WAIC", sum(m.p_waic_i), m.p_waic, 0.0000000001, 0.0)
+end
+
+start_section("BAYESIAN GAUSSIAN MODELS: EXACT LOO-IC")
+
+var cement = load(resolve_data_path("inla_gitbook/cement.tsv"))
+check_refits("13 rows, 5 coefficients", "x1 + x2 + x3 + x4", cement, 13, "without_a")
+check_refits("7 rows, 5 coefficients", "x1 + x2 + x3 + x4", cement, 7, "without_b")
+
+var outlier = load(resolve_data_path("model_comparison/outlier.tsv"))
+check_refits("an outlier", "x", outlier, 30, "without_c")
+var far = get_column(outlier, "x")
+far[5] = 1000
+add_column(outlier, far, "far")
+check_refits("a leverage close to 1", "far", outlier, 30, "without_d")
+
+# No fit is possible without a row here. Constants: an independent program (numpy), which integrates over the residual SD with a QR
+# factorization of the design and the priors at every point, for the whole data and without each row.
+local function check_constants(tag as String, formula as String, data as DataTable, loo_ic as Number, waic as Number)
+	var m = fit(formula, data, PRIORS)
+	check(tag & ": LOO-IC", m.loo_ic, loo_ic, 0.0, TOL)
+	check(tag & ": WAIC", m.waic, waic, 0.0, TOL)
+	check(tag & ": observations flagged", sum(m.loo_flagged), 0.0, 0.0, 0.0)
+end
+
+var six = get_column(cement, "y")
+for i = 7 to len(six) do
+	six[i] = nan
+end
+add_column(cement, six, "six")
+check_constants("6 rows, 5 coefficients", "six ~ x1 + x2 + x3 + x4", cement, 43.196213593, 29.113745234)
+var single = get_column(outlier, "x") * 0
+single[5] = 1
+add_column(outlier, single, "single")
+check_constants("a row with its own coefficient", "y ~ x + single", outlier, 150.172158747, 126.755185999)
+
+# The automatic priors are those of the centered predictors, whatever their origin
+add_column(outlier, get_column(outlier, "x") + 2000, "shifted")
+var centered = fit("y ~ x", outlier, Prior())
+var shifted = fit("y ~ shifted", outlier, Prior())
+check("automatic priors, shifted predictor: LOO-IC", shifted.loo_ic, centered.loo_ic, 0.0, TOL)
+check("automatic priors, shifted predictor: WAIC", shifted.waic, centered.waic, 0.0, TOL)
+
+end_section()

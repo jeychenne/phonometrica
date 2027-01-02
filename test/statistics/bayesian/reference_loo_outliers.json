@@ -1,0 +1,60 @@
+{
+ "models": {
+  "none": {
+   "formula": "y ~ x + z + (1 | g)",
+   "n": 120,
+   "loo_ic": 367.5244448245926,
+   "loo_ic_mcse": 0.0,
+   "plain_loo_ic": 386.99479602319207
+  },
+  "one_10sd": {
+   "formula": "y ~ x + z + (1 | g)",
+   "n": 120,
+   "loo_ic": 462.1455239697624,
+   "loo_ic_mcse": 0.0,
+   "plain_loo_ic": 480.3271922087678
+  },
+  "one_20sd": {
+   "formula": "y ~ x + z + (1 | g)",
+   "n": 120,
+   "loo_ic": 617.6119326871572,
+   "loo_ic_mcse": 0.0,
+   "plain_loo_ic": 623.1794127424865
+  },
+  "five": {
+   "formula": "y ~ x + z + (1 | g)",
+   "n": 120,
+   "loo_ic": 564.0470231211648,
+   "loo_ic_mcse": 0.0,
+   "plain_loo_ic": 563.0457053323631
+  },
+  "few_rows": {
+   "formula": "y ~ x + z + (1 | g)",
+   "n": 30,
+   "loo_ic": 150.67515465346662,
+   "loo_ic_mcse": 0.0,
+   "plain_loo_ic": 145.74470441510343
+  },
+  "own_level": {
+   "formula": "y ~ x + z + (1 | g)",
+   "n": 90,
+   "loo_ic": 294.0009271522099,
+   "loo_ic_mcse": 0.0,
+   "plain_loo_ic": 363.94110482150006
+  },
+  "slope": {
+   "formula": "y ~ x + z + (1 + x | g)",
+   "n": 120,
+   "loo_ic": 448.77464110994345,
+   "loo_ic_mcse": 0.06540190900569708,
+   "plain_loo_ic": 446.745465600637
+  },
+  "crossed": {
+   "formula": "y ~ x + z + (1 | g) + (1 | it)",
+   "n": 160,
+   "loo_ic": 577.6851291890778,
+   "loo_ic_mcse": 0.04053084425032118,
+   "plain_loo_ic": 604.4505963964393
+  }
+ }
+}

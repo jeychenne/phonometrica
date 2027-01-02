@@ -2540,6 +2540,10 @@ using HyperEval = std::function<HyperPoint(const Eigen::VectorXd &phi, bool fit)
 // for the Gaussian family, whose conditional posterior is exactly Gaussian.
 using HyperBetaPrior = std::function<double(const Eigen::VectorXd &phi, const Eigen::VectorXd &beta)>;
 
+// The evaluation of the hyperparameters for the data without one row
+// (Gaussian family; LooRowOut).
+using HyperRowOut = std::function<HyperEval(intptr_t row)>;
+
 // The posterior mode of the hyperparameters and the Gaussian approximation
 // around it: Σ = H⁻¹ for the Hessian H of the negative log posterior, and
 // T = V Λ^{-1/2} (H = V Λ V'), which maps standardised coordinates z to φ.
@@ -2796,6 +2800,12 @@ static ComponentCovariances::Levels smooth_levels(const std::vector<SmoothColumn
 	return out;
 }
 
+// Gaussian GAMs: WAIC and LOO without draws up to this many points × rows ×
+// coefficients² (about a minute on one thread). 20,000 rows and four smooths,
+// 1.2e10, take 0.4 s on 8 threads, less than the draws, which leave a Monte
+// Carlo error of 0.6 in LOO-IC.
+static constexpr double GAM_LOO_OPERATIONS = 5e11;
+
 // Integrates the conditional posteriors of the coefficients over the
 // hyperparameter posterior and writes the Bayesian results to the model
 // (already built at the mode): the mixture posterior of β, the marginal
@@ -2842,7 +2852,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
                             const Eigen::Ref<const Eigen::MatrixXd> &X, const Eigen::Ref<const Eigen::VectorXd> &y,
                             const Array<double> &offset, const PriorSpec &priors,
                             const std::vector<SmoothColumnRange> &ranges, int density_threads,
-                            const HyperBetaPrior &beta_prior = nullptr)
+                            const HyperBetaPrior &beta_prior = nullptr, const HyperRowOut &without_row = nullptr)
 {
 	using namespace Eigen;
 	const intptr_t d = mode.phi.size(), n = X.rows(), p = X.cols();
@@ -3789,8 +3799,10 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	// at each component (waic_loo_from_moments, in mixed_model.cpp), with the
 	// component weights of the hyperparameters (corrected by the candidates).
 	// Non-Gaussian families: the moments of η kept by the points; Gaussian:
-	// computed here, η ~ N(Xβ_k, x_i'Σ_k x_i), unless that costs more than
-	// about 4e9 operations (then, and if anything is missing, the draws).
+	// computed when they are wanted, η ~ N(Xβ_k, x_i'Σ_k x_i), unless that costs
+	// more than GAM_LOO_OPERATIONS (then, and if anything is missing, the draws).
+	// The observations whose removal moves the posterior of the hyperparameters
+	// beyond the points of the rule are integrated again without them (LooRowOut).
 	bool without_draws = false;
 	{
 		const bool gauss = model.family == "gaussian";
@@ -3798,7 +3810,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		Map<const VectorXd> off(has_off ? offset.data() : nullptr, has_off ? n : 0);
 		intptr_t n_pos = 0;
 		for (intptr_t k = 0; k < N; k++) if (w_hyper[(size_t) k] > 0) n_pos++;
-		bool ok = !gauss || (double) n_pos * (double) n * (double) p * (double) p <= 4e9;
+		bool ok = !gauss || (double) n_pos * (double) n * (double) p * (double) p <= GAM_LOO_OPERATIONS;
 		std::vector<VectorXd> em((size_t) N), ev((size_t) N), sw((size_t) N), ld((size_t) N);
 		for (intptr_t k = 0; k < N && ok; k++)
 		{
@@ -3809,16 +3821,8 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 				lt[0] = std::log(pt.disp[0]);
 			if (model.family == "student") lt[1] = std::log(pt.disp[1]);
 			ld[(size_t) k] = lt;
-			if (gauss)
-			{
-				const MatrixXd V = pt.covariance();
-				if (V.rows() != p) { ok = false; break; }
-				em[(size_t) k] = X * pt.beta;
-				if (has_off) em[(size_t) k] += off;
-				ev[(size_t) k] = (X * V).cwiseProduct(X).rowwise().sum();
-				sw[(size_t) k] = VectorXd::Constant(n, 1.0 / (pt.disp[0] * pt.disp[0]));
-			}
-			else if (pt.eta_var.size() == n && pt.eta_mean.size() == n && pt.site_w.size() == n)
+			if (gauss) continue;   // gaussian_moments below
+			if (pt.eta_var.size() == n && pt.eta_mean.size() == n && pt.site_w.size() == n)
 			{
 				em[(size_t) k] = std::move(pt.eta_mean);
 				ev[(size_t) k] = std::move(pt.eta_var);
@@ -3908,7 +3912,90 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		// draws).
 		const bool far_from_normal = cand_w.size() > 0 && cand_ess < 0.5 * (double) cand_w.size();
 		if (ok && !without_draws && !far_from_normal)
-			without_draws = waic_loo_from_moments(model, w_hyper, std::move(em), std::move(ev), std::move(sw), ld, VectorXd(y));
+		{
+			// Gaussian: Var(η_i) = x_i'Σ_k x_i = 2 x_i'H x_i, H the lower triangle
+			// of Σ_k with half its diagonal, by blocks of rows that fit in the
+			// cache; one point per thread, and only the moments of the points in
+			// hand are held.
+			LooMoments gaussian_moments;
+			if (gauss)
+				gaussian_moments = [&](intptr_t k, VectorXd &mean, VectorXd &var) {
+					const HyperPoint &pt = pts[(size_t) k];
+					MatrixXd H = pt.covariance();
+					if (H.rows() != p) return;   // no moments: the draws
+					H.diagonal() *= 0.5;
+					mean.noalias() = X * pt.beta;
+					if (has_off) mean += off;
+					var.resize(n);
+					constexpr intptr_t BLOCK = 256;
+					MatrixXd XH;
+					for (intptr_t r = 0; r < n; r += BLOCK)
+					{
+						const intptr_t b = std::min(BLOCK, n - r);
+						const MatrixXd Xb = X.middleRows(r, b);
+						XH.noalias() = Xb * H.triangularView<Lower>();
+						var.segment(r, b) = 2.0 * XH.cwiseProduct(Xb).rowwise().sum();
+					}
+				};
+			LooRowOut row_out;
+			double log_ml_full = 0;
+			if (gauss && without_row && std::isfinite(phi_integral.log_mean) && std::isfinite(phi_integral.se))
+			{
+				// log p(y) for the evaluation f of the hyperparameters and its mode m: |det T| times the mean of
+				// the ratios over a Latin hypercube on the axis densities, as for the log marginal likelihood
+				// below, with more points.
+				constexpr intptr_t POINTS = 2048;
+				auto log_integral = [&, d](const HyperEval &f, const HyperMode &m, int threads, double &log_ml, double &se) {
+					std::vector<AxisDensity> ax((size_t) d);
+					for (intptr_t j = 0; j < d; j++)
+						if (!ax[(size_t) j].tabulate([&](double z) { return m.nlp - f(m.phi + z * m.T.col(j), false).nlp; }, 0.25, 10.0, 15.0))
+							return false;
+					const std::vector<VectorXd> z = axis_latin_hypercube(ax, POINTS, gam_rule_seed());
+					std::vector<double> lr((size_t) POINTS, -std::numeric_limits<double>::infinity());
+					for_each_index(threads, POINTS, [&](intptr_t k) {
+						double q = 1.0;
+						for (intptr_t j = 0; j < d; j++) q *= ax[(size_t) j].density(z[(size_t) k][j]);
+						const double v = f(m.phi + m.T * z[(size_t) k], false).nlp;
+						if (q > 0 && std::isfinite(v)) lr[(size_t) k] = m.nlp - v - std::log(q);
+					});
+					const ImportanceMean im = importance_log_mean(lr, POINTS);
+					log_ml = -m.nlp + im.log_mean + std::log(std::abs(m.T.determinant()));
+					se = im.se;
+					return std::isfinite(log_ml) && std::isfinite(se);
+				};
+				row_out.threads = density_threads;
+				row_out.least = 0.5;
+				row_out.begin = [&, log_integral]() {
+					double se = 0;
+					try
+					{
+						if (log_integral(eval, mode, density_threads, log_ml_full, se)) return se;
+					}
+					catch (const std::exception &) {}
+					return std::numeric_limits<double>::infinity();
+				};
+				// The factorisation without the row, then the evaluations of the density.
+				const double evals = (double) POINTS + 2.0 * (double) (d * d) + 80.0 * (double) d + 100.0;
+				row_out.most = (intptr_t) std::max(LOO_AGAIN_NANOSECONDS / (4.0 * (double) n * (double) (p * p) + evals * (3.0 * (double) (p * p * p) + 20000.0)), 1.0);
+				row_out.value = [&, log_integral](intptr_t i, double dist, int threads, double &elpd, double &se) {
+					// Without the row, the residual sum of squares falls by dist² σ²: where the search starts.
+					try
+					{
+						const HyperEval f = without_row(i);
+						VectorXd start = mode.phi;
+						start[d - 1] += 0.5 * std::log(std::max(1.0 - dist * dist / (double) n, 0.05));
+						const HyperMode m = hyper_find_mode([&](const VectorXd &phi) { return f(phi, false).nlp; }, start, 0.02);
+						double without = 0;
+						if (!log_integral(f, m, threads, without, se)) return false;
+						elpd = log_ml_full - without;
+						return true;
+					}
+					catch (const std::exception &) { return false; }
+				};
+			}
+			without_draws = waic_loo_from_moments(model, w_hyper, std::move(em), std::move(ev), std::move(sw), ld, VectorXd(y),
+			                                      gaussian_moments, density_threads, gauss ? &row_out : nullptr);
+		}
 	}
 	if (!without_draws)
 	{
@@ -6388,6 +6475,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	PriorRows prior_rows;
 	std::vector<double> ref_sd;
 	HyperEval hyper_eval;
+	HyperRowOut without_row;
 	HyperMode hyper_mode;
 	double sigma_mode = 0;
 	if (bayes)
@@ -6398,7 +6486,9 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 		// Called on several threads at once by the second stage of
 		// hyper_integrate: it reads what it captures and writes nothing of it.
-		hyper_eval = [&, M0](const VectorXd &phi, bool fit) -> HyperPoint {
+		// R0, f0, r0, n: the factorisation of the data and their number of rows.
+		auto hyper_point = [&, M0](const MatrixXd &R0, const VectorXd &f0, double r0, intptr_t n, const VectorXd &phi,
+		                           bool fit) -> HyperPoint {
 			HyperPoint pt;
 			const double log_sigma = phi[K], sigma = std::exp(log_sigma);
 			if (!(sigma > 0) || !std::isfinite(sigma)) return pt;
@@ -6431,6 +6521,17 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 				pt.log_lambda = ll;
 			}
 			return pt;
+		};
+		hyper_eval = [&, hyper_point](const VectorXd &phi, bool fit) { return hyper_point(R0, f0, r0, n, phi, fit); };
+		without_row = [&, hyper_point](intptr_t row) -> HyperEval {
+			struct Data { MatrixXd R; VectorXd f; double r = 0; };
+			const auto data = std::make_shared<Data>();
+			MatrixXd Xo(n - 1, p);
+			VectorXd yo(n - 1);
+			Xo << Xw.topRows(row), Xw.bottomRows(n - 1 - row);
+			yo << yw.head(row), yw.tail(n - 1 - row);
+			weighted_qr(Xo, VectorXd(), &yo, data->R, &data->f, &data->r);
+			return [&, hyper_point, data](const VectorXd &phi, bool fit) { return hyper_point(data->R, data->f, data->r, n - 1, phi, fit); };
 		};
 
 		// Start from the REML estimate (σ̂² = D/(n − M_p) at the selected λ).
@@ -6718,7 +6819,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		residual.name = "sd(residual)";
 		coords.push_back(residual);
 		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, smooth_ranges,
-		                stats_threads());
+		                stats_threads(), nullptr, without_row);
 	}
 
 	return model;

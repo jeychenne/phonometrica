@@ -463,6 +463,13 @@ namespace {
 
 const double LOG_2PI = std::log(2.0 * M_PI);
 
+// log(eᵃ + eᵇ)
+inline double log_add(double a, double b)
+{
+	if (a < b) std::swap(a, b);
+	return b == -std::numeric_limits<double>::infinity() ? a : a + std::log1p(std::exp(b - a));
+}
+
 double z975()
 {
 	static const double z = boost::math::quantile(boost::math::normal_distribution<double>(), 0.975);
@@ -507,6 +514,193 @@ void clear_tests(Model &model, intptr_t p)
 		model.stat[j] = (model.se[j] > 0) ? model.beta[j] / model.se[j] : 0.0;
 		model.p[j] = std::numeric_limits<double>::quiet_NaN();
 	}
+}
+
+// ── Gaussian response: WAIC and LOO without draws ───────────────────
+//
+// Given σ, every density that WAIC and LOO need has a closed form. With
+// γ = S⁻¹(Cβ − m₀) ~ N(0, I) a priori (FixedEffectPrior), the model is
+//
+//   ỹ = y − XC⁻¹m₀ = Zγ + ε,   Z = XC⁻¹S = Q diag(s) V',
+//
+// and, with b_j = σ²/(s_j² + σ²) and u = Q'ỹ,
+//
+//   log p(y | σ) = const − (n − p) log σ − ½ Σ_j log(s_j² + σ²) − ½ (|ỹ − Qu|²/σ² + Σ_j u_j²/(s_j² + σ²)),
+//   r_i = y_i − E[η_i | y, σ] = (ỹ − Qu)_i + Σ_j q_ij u_j b_j,
+//   1 − h_i = (1 − Σ_j q_ij²) + Σ_j q_ij² b_j,   h_i = Var(η_i | y, σ)/σ² (the leverage).
+//
+// Both are sums of the part that the design cannot fit and of the part that
+// the priors hold back, so that 1 − h_i keeps its precision for a leverage
+// close to 1. Then, as in the Gaussian mixed models (cavity_at in
+// mixed_model.cpp),
+//
+//   y_i | y₋ᵢ, σ ~ N(y_i − r_i/(1 − h_i), σ²/(1 − h_i)),   y_i' | y, σ ~ N(y_i − r_i, σ²(1 + h_i)),
+//   E[ℓ_i | σ] = −½ log(2πσ²) − ½ (r_i²/σ² + h_i),   Var[ℓ_i | σ] = ½ h_i² + h_i r_i²/σ²,
+//
+// with ℓ_i the log density of y_i given (β, σ), and over t = log σ
+//
+//   lppd_i = log E[p(y_i' = y_i | y, σ)],   p_WAIC,i = E[Var(ℓ_i | σ)] + Var(E[ℓ_i | σ]),
+//   p(y_i | y₋ᵢ) = 1 / E[1 / p(y_i | y₋ᵢ, σ)],
+//
+// the expectations over p(t | y). The integrand of the last one is, up to a
+// constant, the posterior of t without row i: if this row is an outlier, it
+// lies far below the posterior of all the data, so that the grid is continued
+// for this row alone until its integrand is negligible. Trapezoidal rule, with
+// a step of 0.4 posterior SD of t (the error of the rule is about e⁻¹²³ for a
+// normal density with this SD, and e⁻³⁰ for one half as wide).
+//
+// Fills WAIC, LOO-IC and their pointwise values; a row is flagged
+// (Model::loo_flagged) if its integrand is still not negligible at REACH.
+// False, with the model untouched, if a value is not finite. Against refits
+// without each row, by an independent program: LOO-IC within 1e-6 on 21
+// models, with outliers of up to 10,000 residual SDs, leverages close to 1,
+// n = p + 1 and 20,000 rows (1,000 draws with Pareto smoothing, used until
+// 2027-01-01: errors of 0.1 to 0.8 on ordinary data, −11 with an outlier of
+// 10 SDs on 30 rows). Checked by test_gaussian_loo.phon.
+bool gaussian_waic_loo(Model &model, const PriorSpec &priors, const FixedEffectPrior &fp,
+                       const Eigen::Map<Matrix<double>> &Xm, const Eigen::VectorXd &y, double t_mode, double sd_t)
+{
+	constexpr double ninf = -std::numeric_limits<double>::infinity();
+	const intptr_t n = Xm.rows(), p = Xm.cols();
+	if (n < 2) return false;
+
+	// Z, ỹ and their decomposition.
+	Eigen::MatrixXd Z = fp.matrix().transpose().partialPivLu().solve(Eigen::MatrixXd(Xm.transpose())).transpose();
+	Eigen::VectorXd e0 = y - Z * fp.mean;
+	Z = Z * fp.sd.asDiagonal();
+	Eigen::BDCSVD<Eigen::MatrixXd> svd(Z, Eigen::ComputeThinU);
+	const Eigen::MatrixXd &Q = svd.matrixU();
+	const Eigen::ArrayXd s2 = svd.singularValues().array().square();
+	const intptr_t q = s2.size();
+	if (!Q.allFinite() || !s2.allFinite()) return false;
+	const Eigen::VectorXd u = Q.transpose() * e0;
+	e0 -= Q * u;
+	const double rss0 = e0.squaredNorm();
+	const Eigen::MatrixXd Q2 = Q.array().square().matrix();
+	const Eigen::ArrayXd free = (1.0 - Q2.rowwise().sum().array()).max(0.0);
+
+	// log p(y | σ) + log p(σ) + t, up to a constant, without the term in |ỹ − Qu|².
+	auto g_rest = [&](double t) {
+		const Eigen::ArrayXd d = s2 + std::exp(2.0 * t);
+		return -double(n - q) * t - 0.5 * (d.log() + u.array().square() / d).sum() + priors.residual.log_density(std::exp(t)) + t;
+	};
+	auto g_at = [&](double t) {
+		const double g = g_rest(t) - 0.5 * rss0 * std::exp(-2.0 * t);
+		return std::isfinite(g) ? g : ninf;
+	};
+
+	const double step = 0.4 * sd_t, g0 = g_at(t_mode);
+	if (!std::isfinite(g0)) return false;
+	constexpr double TAIL = 30.0, ROW_TAIL = 25.0, REACH = 60.0;
+
+	// Sums over the points, on the log scale for the densities (relative to
+	// g0), and the integrand of LOO at both ends.
+	Eigen::ArrayXd lep = Eigen::ArrayXd::Constant(n, ninf), inv = lep, top = lep;
+	Eigen::ArrayXd m1 = Eigen::ArrayXd::Zero(n), m2 = m1, v1 = m1, ref, end_value[2];
+	double wsum = 0.0, end_t[2] = {t_mode, t_mode};
+	auto add = [](const Eigen::ArrayXd &a, const Eigen::ArrayXd &b) -> Eigen::ArrayXd {
+		const Eigen::ArrayXd hi = a.max(b);
+		return hi + (a.min(b) - hi).exp().log1p();
+	};
+	Eigen::ArrayXd z(n), one(n), h(n), e1(n), a(n);
+	auto visit = [&](double t, double lw) {
+		const double v = std::exp(2.0 * t), w = std::exp(lw);
+		const Eigen::VectorXd b = (v / (s2 + v)).matrix();
+		z = (e0 + Q * u.cwiseProduct(b)).array() * std::exp(-t);
+		one = free + (Q2 * b).array();
+		h = 1.0 - one;
+		lep = add(lep, lw - 0.5 * (LOG_2PI + z.square() / (1.0 + h) + (1.0 + h).log()) - t);
+		a = lw + 0.5 * (LOG_2PI + z.square() / one - one.log()) + t;
+		inv = add(inv, a);
+		top = top.max(a);
+		e1 = -0.5 * (LOG_2PI + z.square() + h) - t;
+		if (ref.size() == 0) ref = e1;   // E[ℓ] is centred on its value at the mode
+		e1 -= ref;
+		m1 += w * e1;
+		m2 += w * e1.square();
+		v1 += w * (0.5 * h.square() + h * z.square());
+		wsum += w;
+	};
+	visit(t_mode, 0.0);
+	end_value[0] = end_value[1] = a;
+	for (int side = 0; side < 2; side++)
+	{
+		const double dir = side == 0 ? -1.0 : 1.0;
+		double best = 0.0;
+		for (intptr_t k = 1; k < 2000; k++)
+		{
+			const double t = t_mode + dir * double(k) * step, lw = g_at(t) - g0;
+			if (!std::isfinite(lw)) break;
+			best = std::max(best, lw);
+			visit(t, lw);
+			end_t[side] = t;
+			end_value[side] = a;
+			if (lw < best - TAIL) break;
+		}
+	}
+	if (!(wsum > 0) || !std::isfinite(wsum)) return false;
+	const double lsum = std::log(wsum);
+
+	// The rows whose posterior of t continues beyond the grid. There σ can be
+	// so small that |ỹ − Qu|²/σ² and r_i²/(σ²(1 − h_i)), whose difference is
+	// wanted, are both huge: with f = 1 − Σ_j q_ij², e = (ỹ − Qu)_i,
+	// r_i = e + σ²ρ and 1 − h_i = f + σ²φ, it is
+	//
+	//   RSS₋ᵢ/σ² + [e²φ − fρ(2e + σ²ρ)] / (f(f + σ²φ)),   RSS₋ᵢ = |ỹ − Qu|² − e²/f,
+	//
+	// RSS₋ᵢ being the residual sum of squares of the least squares fit without
+	// row i, summed over its residuals (0 if this fit has no residual degree
+	// of freedom).
+	auto rss_without = [&](intptr_t i) {
+		if (n - 1 <= q || !(free[i] > 1e-10)) return 0.0;
+		Eigen::VectorXd r = e0 + Q * (Q.row(i).transpose() * (e0[i] / free[i]));
+		r[i] = 0.0;
+		return r.squaredNorm();
+	};
+	std::vector<double> lppd_i((size_t) n), pw_i((size_t) n);
+	Array<double> loo(n, 0.0), flagged(n, 0.0);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		double acc = inv[i], tp = top[i], rss_i = -1.0;
+		bool reached = true;
+		for (int side = 0; side < 2; side++)
+		{
+			if (end_value[side][i] < tp - ROW_TAIL) continue;
+			reached = false;
+			if (rss_i < 0) rss_i = rss_without(i);
+			for (double t = end_t[side] + (side == 0 ? -step : step); std::abs(t - t_mode) < REACH; t += side == 0 ? -step : step)
+			{
+				const double v = std::exp(2.0 * t), f = free[i], e = e0[i];
+				double dr = 0.0, df = 0.0;
+				for (intptr_t j = 0; j < q; j++)
+				{
+					dr += Q(i, j) * u[j] / (s2[j] + v);
+					df += Q2(i, j) / (s2[j] + v);
+				}
+				const double one_i = f + v * df;
+				const double rss_part = f > 1e-10 ? rss_i / v + (e * e * df - f * dr * (2.0 * e + v * dr)) / (f * one_i)
+				                                  : (rss0 - (e + v * dr) * (e + v * dr) / one_i) / v;
+				const double value = g_rest(t) - g0 + 0.5 * (LOG_2PI - std::log(one_i) - rss_part) + t;
+				if (!std::isfinite(value)) break;
+				acc = log_add(acc, value);
+				tp = std::max(tp, value);
+				if (value < tp - ROW_TAIL) { reached = true; break; }
+			}
+			if (!reached) break;
+		}
+		const double mean = m1[i] / wsum;
+		lppd_i[(size_t) i] = lep[i] - lsum;
+		pw_i[(size_t) i] = v1[i] / wsum + std::max(m2[i] / wsum - mean * mean, 0.0);
+		loo[i] = lsum - acc;
+		if (!reached || !std::isfinite(loo[i])) flagged[i] = 1.0;
+		if (!std::isfinite(loo[i]) || !std::isfinite(lppd_i[(size_t) i]) || !std::isfinite(pw_i[(size_t) i])) return false;
+	}
+	set_waic_totals(model, lppd_i, pw_i);
+	model.elpd_loo_i = std::move(loo);
+	set_loo_totals(model);
+	model.mcse_loo = 0.0;
+	model.loo_flagged = std::move(flagged);
+	return true;
 }
 
 // ── Gaussian response: σ integrated out (audit A5a-F7) ──────────────
@@ -749,7 +943,8 @@ bool gaussian_posterior(Model &model, const PriorSpec &priors, const FixedEffect
 	model.log_marginal = gfmax + std::log(m0);
 	model.log_marginal_se = 0.0;
 
-	// ── WAIC and LOO: draws of (σ, β) from the mixture ──
+	// ── WAIC and LOO: exact; draws of (σ, β) from the mixture only if that failed ──
+	if (!gaussian_waic_loo(model, priors, fp, Xm, y, t_best, sd_t))
 	{
 		constexpr int S = 1000;
 		constexpr unsigned int SEED = 12345;

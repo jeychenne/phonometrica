@@ -623,12 +623,14 @@ struct Model
 	// GAMs, fix batches 25 and 25b, except binomial, Poisson and negative
 	// binomial ones with several random terms, or with one and observations
 	// that are sensitive to the coefficients; models without random effects in
-	// the negative binomial, beta and Student-t families): no Pareto k
+	// the Gaussian, negative binomial, beta and Student-t families): no Pareto k
 	// (pareto_k is empty) and, per observation, 1 where the leave-one-out
 	// value may be unreliable, 0 elsewhere (an observation far from its
 	// leave-one-out prediction whose value could not be corrected, or whose
 	// removal moves the posterior of the hyperparameters away from the
-	// points of the integration). Empty otherwise.
+	// points of the integration; with a Gaussian response, where the posterior
+	// is integrated again without such an observation, only if this was not
+	// possible or would have taken too long). Empty otherwise.
 	Array<double> loo_flagged;
 
 	// ---- Integration over the hyperparameters (Bayesian fits) ----

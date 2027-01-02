@@ -209,10 +209,10 @@ int main(int argc, char **argv)
 		check(text.contains(QRegularExpression("Model 1 vs Model 2 +-[0-9.]+ .*favors Model 2"))
 		      && text.contains(QRegularExpression("Model 2 vs Model 3 +[0-9.]+ .*favors Model 2")),
 		      "the Comparison tab: both Bayes factors of model 2 favour it");
-		// A mixed model has WAIC and LOO without draws since fix batch 25 (audit A6-F5): its flagged observations in
-		// place of Pareto k.
-		check(text.contains(QStringLiteral("Model 1: Pareto k:")) && text.contains(QStringLiteral("Model 2: LOO-IC without draws:")),
-		      "the Comparison tab: Pareto k, or the flagged observations without draws, of each model");
+		// WAIC and LOO without draws: mixed models since fix batch 25 (audit A6-F5), Gaussian models without random
+		// effects since 2027-01-01. Their flagged observations take the place of Pareto k (see the Poisson model below).
+		check(text.contains(QStringLiteral("Model 1: LOO-IC without draws:")) && text.contains(QStringLiteral("Model 2: LOO-IC without draws:"))
+		      && !text.contains(QStringLiteral("Pareto k:")), "the Comparison tab: the flagged observations of each model without draws");
 	}
 
 	// ── External audit of 2026-12-26, 01: a model of counts among models of a continuous response ────────────────────
@@ -233,6 +233,8 @@ int main(int argc, char **argv)
 		const QString text = comparison_tab(view);
 		check(text.contains(QStringLiteral("Model 2 vs Model 3")) && !text.contains(QStringLiteral("Model 1 vs")),
 		      "the Comparison tab: no difference and no Bayes factor with the Poisson model");
+		check(text.contains(QStringLiteral("Model 1: Pareto k:")) && text.contains(QStringLiteral("Model 2: LOO-IC without draws:")),
+		      "the Comparison tab: Pareto k of the model with draws, the flagged observations of the model without");
 		const QStringList labels = {"Model 1", "Model 2", "Model 3"};
 		// Heading, warning, cards, criteria without differences: no verdict.
 		check(buildBayesianComparisonReport(models, labels, r).size() == 4, "the report has no verdict");
@@ -356,6 +358,7 @@ int main(int argc, char **argv)
 		for (auto f : formulas) analysis->fit(f, "gaussian", nullptr, &priors);
 		analysis->fit("y ~ x");
 		analysis->fit("y ~ s(x)");
+		analysis->fit("cnt ~ x", "poisson", nullptr, &priors);   // LOO from draws, with Pareto k
 		const QString path = QDir(tmp.path()).filePath(QStringLiteral("comparison.phon-analysis"));
 		analysis->write_recovery_copy(String(path.toUtf8().constData()));
 		auto reload = [&](const QString &p) {
@@ -371,16 +374,18 @@ int main(int argc, char **argv)
 			return out;
 		};
 		auto reloaded = reload(path);
-		check(reloaded->model_count() == 6, "the analysis is reloaded with its six models");
-		if (reloaded->model_count() != 6) return 1;
-		for (int i = 0; i < 6; i++)
+		check(reloaded->model_count() == 7, "the analysis is reloaded with its seven models");
+		if (reloaded->model_count() != 7) return 1;
+		for (int i = 0; i < 7; i++)
 		{
 			auto &a = analysis->model(i), &b = reloaded->model(i);
+			const bool bayesian = i < 4 || i == 6;
 			bool ok = same(a.p_waic_i, b.p_waic_i) && same(a.pareto_k, b.pareto_k) && a.source_row_count == b.source_row_count
 			          && a.flat_directions() == b.flat_directions() && a.criterion_parameters() == b.criterion_parameters()
 			          && (a.pareto_k_threshold == b.pareto_k_threshold || (std::isnan(a.pareto_k_threshold) && std::isnan(b.pareto_k_threshold)));
-			check(ok && b.source_row_count == 240 && b.flat_directions() == (i == 1 || i == 3 || i == 5 ? 1 : 0) && b.p_waic_i.size() == (i < 4 ? b.nobs : 0),
-			      std::string(a.formula.data()) + (i < 4 ? " (Bayesian)" : "") + ": the new fields after reload = before");
+			check(ok && b.source_row_count == 240 && b.flat_directions() == (i == 1 || i == 3 || i == 5 ? 1 : 0) && b.p_waic_i.size() == (bayesian ? b.nobs : 0)
+			      && b.pareto_k.empty() == (i != 6),
+			      std::string(a.formula.data()) + (bayesian ? " (Bayesian)" : "") + ": the new fields after reload = before");
 		}
 		// The text of a comparison, or the error it raises.
 		auto text = [](Analysis &an, int i, int j) -> std::string {
@@ -417,12 +422,13 @@ int main(int argc, char **argv)
 		check(out.open(QIODevice::WriteOnly) && out.write(xml.toUtf8()) > 0, "a file without them is written");
 		out.close();
 		auto old = reload(old_path);
-		check(old->model_count() == 6, "the file without them is reloaded");
-		if (old->model_count() == 6)
+		check(old->model_count() == 7, "the file without them is reloaded");
+		if (old->model_count() == 7)
 		{
-			auto &m = old->model(0);
-			check(std::isnan(m.loo_ic) && m.pareto_k.empty() && m.elpd_loo_i.empty() && m.waic == analysis->model(0).waic,
+			auto &m = old->model(6);
+			check(std::isnan(m.loo_ic) && m.pareto_k.empty() && m.elpd_loo_i.empty() && m.waic == analysis->model(6).waic,
 			      "its LOO-IC and Pareto k are dropped, its WAIC is kept");
+			check(std::isfinite(old->model(0).loo_ic) && old->model(0).loo_ic == analysis->model(0).loo_ic, "a LOO-IC without draws is kept");
 			check(text(*old, 0, 1).find("have no Bayes factor") != std::string::npos && text(*old, 1, 3).find("Log Bayes factor") != std::string::npos,
 			      "its models are compared: Bayes factors as above");
 			check(text(*old, 0, 2).find("error: The models were not fitted to the same observations") == 0, "its models with different rows are refused");

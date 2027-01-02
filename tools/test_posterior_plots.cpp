@@ -262,13 +262,13 @@ int main(int argc, char **argv)
 		      std::string(cases[i].formula) + ": the same log marginal likelihood and Monte Carlo error");
 		check(m1.mcse_loo == m2.mcse_loo || (std::isnan(m1.mcse_loo) && std::isnan(m2.mcse_loo)),
 		      std::string(cases[i].formula) + ": the same Monte Carlo error of LOO-IC");
-		// Fix batches 25 and 25b: WAIC and LOO without draws (flagged observations, no Pareto k) but for Gaussian,
+		// Fix batches 25 and 25b: WAIC and LOO without draws (flagged observations, no Pareto k) but for
 		// binomial and Poisson models without random effects or smooths, and GAMs whose coefficients are far from
 		// normal, and binomial, Poisson and negative binomial models with several random terms, or with one and
 		// observations that are sensitive to the coefficients (draws): one or the other, never both.
 		const std::string fo = cases[i].formula, fa = cases[i].family;
 		const bool draws = fo.find('|') == std::string::npos && fo.find("s(") == std::string::npos
-		                   && (fa == "gaussian" || fa == "binomial" || fa == "poisson");
+		                   && (fa == "binomial" || fa == "poisson");
 		const bool either = fo.find("s(") != std::string::npos || (fo.find('|') != std::string::npos && fa != "gaussian");
 		const bool flags = m1.pareto_k.empty() && m1.loo_flagged.size() == m1.nobs;
 		const bool k = m1.loo_flagged.empty() && m1.pareto_k.size() == m1.nobs;

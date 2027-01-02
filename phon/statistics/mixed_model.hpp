@@ -361,6 +361,34 @@ ConditionalVariance conditional_prediction_variance(const Model &model, const Co
 // Pareto k); false, with the model untouched, if a point of positive weight
 // has no moments or the family is not one of gaussian, binomial, poisson,
 // negbin, beta, student.
+// moments: if given, gives the mean and the variance of η at point k when they
+// are wanted, in place of eta_mean and eta_var (Gaussian response only), so
+// that they need not all be held at once; called from `threads` threads at once.
+using LooMoments = std::function<void(intptr_t k, Eigen::VectorXd &mean, Eigen::VectorXd &var)>;
+
+// The time that the integrals of LooRowOut may take on one thread, in nanoseconds (an
+// estimate): it sets the number of rows, the same on every machine.
+inline constexpr double LOO_AGAIN_NANOSECONDS = 4e10;
+
+// Integrates again around the posterior without one row (Gaussian response):
+// for the rows whose removal moves the posterior of the hyperparameters beyond
+// the points of the rule ("Rows left out" in mixed_model.cpp).
+struct LooRowOut
+{
+	// log p(y) − log p(y without row i), and the standard error of the second
+	// term; false if it could not be computed. dist: the distance of y_i from its
+	// prediction without it, in the SDs of that prediction (where to start).
+	// Called from several threads at once.
+	std::function<bool(intptr_t i, double dist, int threads, double &elpd, double &se)> value;
+	// Called once before the first row: computes log p(y) as precisely as
+	// `value` computes the other term, and returns its standard error (infinite
+	// if it could not: no row is then integrated again).
+	std::function<double()> begin;
+	double least = 0;         // the effective number below which a row is integrated again
+	int threads = 1;
+	intptr_t most = 0;        // the number of rows that it may be called for
+};
+
 // The same, for a Bayesian GAM whose only smooth is one s(g, bs=re) term (one
 // coefficient per level, an indicator or a `by` variable), binomial, Poisson
 // or negative binomial: the level effects integrated over as in the mixed
@@ -405,7 +433,8 @@ inline intptr_t uncompared_random_params(const String &family)
 
 bool waic_loo_from_moments(Model &model, const std::vector<double> &w, std::vector<Eigen::VectorXd> eta_mean,
                            std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,
-                           const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y);
+                           const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y,
+                           const LooMoments &moments = nullptr, int threads = 1, const LooRowOut *row_out = nullptr);
 
 } // namespace phonometrica::stats
 

@@ -106,6 +106,15 @@ import test_loo_sparse
 # with rare events; exact references by integration on a grid.
 import test_glm_large
 
+# LOO-IC of Gaussian models without random effects (2027-01-01), against fits
+# without each row in turn.
+import test_gaussian_loo
+
+# LOO-IC of Gaussian mixed models and GAMs whose data contain outliers, and of
+# GAMs on large data (2027-01-01); references by quadrature and importance
+# sampling.
+import test_loo_outliers
+
 # LOO-IC and WAIC of models with one random term and several predictors
 # (2026-12-31): the observations that are sensitive to the coefficients;
 # references by importance sampling, with the random effects integrated over

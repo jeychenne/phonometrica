@@ -33,11 +33,13 @@ import bayes_assert
 
 var GITBOOK = load_reference(resolve_sibling("reference_inla_gitbook.json"))["models"]
 
-# Limits on the criteria. Measured: log marginal 0.0003 with one or two SDs, 0.10 in `eggs` (four, sampled). WAIC and LOO-IC of the
-# models without random effects come from weighted draws: 0.88 and 0.81 (34 and 10 predictors), 0.67 in `bei_fixed`.
+# Limits on the criteria. Measured: log marginal 0.0003 with one or two SDs, 0.10 in `eggs` (four, sampled). WAIC and LOO-IC are exact
+# in the Gaussian models without random effects (the references stop at a weight of 1e-9 in the residual SD: 0.0025 in `nhanes`), and
+# come from weighted draws in the Poisson ones: 0.67 in `bei_fixed`.
 var LOGM_TOL = 0.005
 var LOGM_TOL_SAMPLED = 0.2
 var CRITERIA_TOL = 1.5
+var CRITERIA_TOL_EXACT = 0.005
 
 local function check_block(tag as String, kind as String, ref_block as Object, names as List, means, sds, lower, upper, tol as Object)
 	for i, name in ref_block["names"] do
@@ -93,8 +95,9 @@ local function check_model(tag as String, reference as Object)
 		# Importance sampling of the reference (Poisson): about 0.02
 		var logm_tol = if m.log_marginal_se > 0 or reference["method"] == "quadrature" then LOGM_TOL_SAMPLED else LOGM_TOL end
 		check_within(tag & " log marginal", m.log_marginal, crit["log_marginal"], 1.0, 0.0, logm_tol)
-		check_within(tag & " WAIC", m.waic, crit["waic"], 1.0, 0.0, CRITERIA_TOL)
-		check_within(tag & " LOO-IC", m.loo_ic, crit["loo_ic"], 1.0, 0.0, CRITERIA_TOL)
+		var criteria_tol = if reference["family"] == "gaussian" and reference["sd"] == null then CRITERIA_TOL_EXACT else CRITERIA_TOL end
+		check_within(tag & " WAIC", m.waic, crit["waic"], 1.0, 0.0, criteria_tol)
+		check_within(tag & " LOO-IC", m.loo_ic, crit["loo_ic"], 1.0, 0.0, criteria_tol)
 	end
 end
 

@@ -7497,6 +7497,10 @@ struct HyperRuleEval
 	// The coordinates of θ that are the log of a hyperparameter (the SDs of the
 	// random effects, the dispersion parameters).
 	std::vector<intptr_t> logs;
+	// Whether the denser sample is wanted: not for the integral alone.
+	bool dense = true;
+	// The number of points of the sampling rules (0: theirs).
+	intptr_t points = 0;
 	// For evaluators that write to something of their own at every call (the
 	// linear system of the Gaussian objective): `lane`, if set, gives a pair
 	// of evaluators with a state of their own, with the same values as
@@ -8168,7 +8172,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 	{
 		// ── Sampling ────────────────────────────────────────────
 		out.kind = 3;
-		const intptr_t N = std::min<intptr_t>(256 + 128 * d, 1024);
+		const intptr_t N = ev.points > 0 ? ev.points : std::min<intptr_t>(256 + 128 * d, 1024);
 		const intptr_t n_t = (intptr_t) std::llround(0.3 * (double) N), n_a = N - n_t;
 		constexpr double T_DF = 5.0, T_SCALE = 1.6, T_SHARE = 0.3;
 		const intptr_t n_dense_max = std::clamp<intptr_t>((intptr_t) (DENSE_NANOSECONDS / std::max(ev.cost, 1.0)), N,
@@ -8427,7 +8431,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 				ds.error = dense_error(z, ds.w);
 				// Four times as many draws where the fit would carry a warning, or nearly.
 				const intptr_t limit = ds.error > 0.75 * DENSE_WARN_ERROR ? 4 * most : most;
-				if (ds.error > DENSE_ERROR && 2 * drawn <= limit) continue;
+				if (ev.dense && ds.error > DENSE_ERROR && 2 * drawn <= limit) continue;
 				im = importance_log_mean(lr, drawn);
 				if (std::isfinite(im.se) || repeats == SHAPED_REPEATS) break;
 				again = true;
@@ -8621,7 +8625,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 
 		// ── The denser sample ───────────────────────────────────
 		// (See DENSE_MOST above.)
-		if (!at_z.empty())
+		if (!at_z.empty() && ev.dense)
 		{
 			const auto t_dense = Clock::now();
 			// The points so far: those of the rule, then those of the second
@@ -8763,7 +8767,8 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 static GridPointResult eval_gaussian_grid_point(
 	const Eigen::VectorXd &theta,
 	const GaussianCholObjective &obj,
-	intptr_t p)
+	intptr_t p,
+	bool with_moments = true)   // the moments of η, for WAIC and LOO
 {
 	// One solve of the objective's system (GaussianSystem, sparse) gives the
 	// target −log p(θ | y), β̂(θ) and Var(β | θ, y) = S⁻¹, S = X'V⁻¹X + Λ the
@@ -8786,7 +8791,7 @@ static GridPointResult eval_gaussian_grid_point(
 	// WAIC and LOO without draws: η_i | θ, y ~ N(fitted_i, v_i) exactly, v_i
 	// from the u blocks of H (weights 1/σ²) and Var(β | θ, y) of the solve
 	// above (latent_beta_moments). Without it the draws are used.
-	if (obj.lay.J_total > 0 && obj.priors && obj.coef_names && fitted.size() == obj.n && gpr.beta.allFinite()
+	if (with_moments && obj.lay.J_total > 0 && obj.priors && obj.coef_names && fitted.size() == obj.n && gpr.beta.allFinite()
 	    && gpr.vcov_beta.allFinite())
 	{
 		std::vector<Eigen::MatrixXd> D_inv(obj.lay.G);
@@ -9708,8 +9713,18 @@ static void compute_grid_waic(
 // posterior of θ beyond the points of the rule). Set on the cases of the B25
 // hand-over: on 13 data sets without outliers, one row in all is flagged (its
 // error −0.4); in a level of counts 40, 19 and 2 the three rows hold −7.3 of
-// the −7.3 left in LOO-IC, and are flagged; a Gaussian outlier of 10
-// residual SDs leaves 0.06 of the effective number (error 5.2).
+// the −7.3 left in LOO-IC, and are flagged.
+//
+// Gaussian response (2027-01-01): the last case is that of an outlier, without
+// which the posterior of the residual SD lies beyond the points of the rule.
+// Reweighted, its value was too high, LOO-IC too low by 4 to 8 for an outlier of
+// 10 residual SDs in 30 to 300 rows, by 44 for one of 20, and the limit of
+// LOO_ESS_MIN missed most of these rows. They are now integrated again without
+// the row (LooRowOut, "Rows left out" below), and LOO-IC is that of fits without
+// each row: errors within 0.03 with two hyperparameters, and of 0.1 to 0.3, the
+// Monte Carlo error of the rule, with more (test_loo_outliers.phon). Only the
+// rows beyond the time allowed (LOO_AGAIN_NANOSECONDS), or whose integral
+// failed, are flagged.
 
 static constexpr int LOO_GH_NODES = 11;
 static constexpr double LOO_DIST_MAX = 3.0;
@@ -9727,6 +9742,22 @@ static constexpr double LOO_CENTRES_WORK = 4e7;
 // The points where c_k is computed with one or two hyperparameters.
 static constexpr intptr_t LOO_C_POINTS_MAX = 30;
 static constexpr double LOO_ESS_MIN = 0.25;
+// The effective number below which the posterior is integrated again without
+// the row (Gaussian response; LooRowOut): with the lattice, where this has no
+// noise, and with sampled points, where it has (0.01 to 0.05 per row, as much
+// as the error of reweighting above this limit). A Gaussian row below
+// LOO_ESS_FLAG that could not be integrated again is flagged.
+static constexpr double LOO_ESS_AGAIN_LATTICE = 0.9;
+static constexpr double LOO_ESS_AGAIN_SAMPLED = 0.5;
+static constexpr double LOO_ESS_FLAG = 0.5;
+// With the lattice, also a row that leaves more than 3 % of the posterior
+// without it to the points at the edge of the lattice (its log): with several
+// outliers that widen the posterior of the residual SD, the effective number
+// alone left -0.2 in LOO-IC.
+static constexpr double LOO_EDGE_LOG = -3.5;
+// The number of points of the sampling rule for these integrals, from the cost
+// of the target (HyperRuleEval::cost).
+static intptr_t loo_again_points(double cost) { return cost > 1e5 ? 1024 : 4096; }
 
 // Probabilists' Gauss–Hermite rule with m nodes (Golub & Welsch 1969): nodes
 // and logs of the weights, for ∫ f(x) φ(x) dx.
@@ -12408,7 +12439,8 @@ static bool compute_grid_loo_without_draws(
 	const std::function<GridPointResult(intptr_t k)> &refill = nullptr,
 	const GroupPass *gp = nullptr,
 	int threads = 1,
-	const HyperRuleOutput *rule = nullptr)
+	const HyperRuleOutput *rule = nullptr,
+	const LooRowOut *row_out = nullptr)
 {
 	constexpr double ninf = -std::numeric_limits<double>::infinity();
 	const intptr_t K = (intptr_t) results.size();
@@ -12429,6 +12461,11 @@ static bool compute_grid_loo_without_draws(
 	std::vector<double> acc_lp((size_t) n, ninf), acc_e1((size_t) n, 0.0), acc_e2((size_t) n, 0.0);
 	std::vector<double> acc_inv((size_t) n, ninf), acc_inv2((size_t) n, ninf), acc_share((size_t) n, 0.0);
 	std::vector<double> acc_dist((size_t) n, 0.0);
+	// On a lattice: Σ w/p (its log) over the points at its edge, where the density is below e^-5 times its
+	// maximum (0.7 % of the mass of a normal posterior).
+	const bool lattice = rule && rule->kind == 2 && row_out;
+	std::vector<double> acc_edge(lattice ? (size_t) n : 0, ninf);
+	const double edge_w = lattice ? *std::max_element(w.begin(), w.end()) * std::exp(-5.0) : 0.0;
 	double sum_w = 0.0, sum_w2 = 0.0;
 	intptr_t n_floor = 0;
 	// Where the points were sampled, the sums of w and of w/p (its log) by
@@ -12693,8 +12730,7 @@ static bool compute_grid_loo_without_draws(
 					lambda = (zk - centres_z[(size_t) lo]) / (centres_z[(size_t) hi] - centres_z[(size_t) lo]);
 				}
 			}
-			for (intptr_t i = 0; i < n; i++)
-			{
+			auto add_row = [&](intptr_t i) {
 				const size_t ii = (size_t) i;
 				double lp = cv.lp[ii], lep = cv.lep[ii], e1 = cv.e1[ii], e2 = cv.e2[ii];
 				const Centre *a1 = cd, *a2 = cd2;
@@ -12722,9 +12758,15 @@ static bool compute_grid_loo_without_draws(
 				acc_inv[ii] = log_add_exp(acc_inv[ii], lwk - lp);
 				acc_inv2[ii] = log_add_exp(acc_inv2[ii], 2.0 * (lwk - lp));
 				if (sampled) batch_inv[ii * (size_t) B + in_batch] = log_add_exp(batch_inv[ii * (size_t) B + in_batch], lwk - lp);
+				if (lattice && wk < edge_w) acc_edge[ii] = log_add_exp(acc_edge[ii], lwk - lp);
 				acc_share[ii] += wk * cv.share[ii];
 				acc_dist[ii] += wk * cv.dist[ii];
-			}
+			};
+			// Each row has its own sums: blocks of rows on the threads.
+			constexpr intptr_t BLOCK = 2048;
+			for_each_index(n >= 2 * BLOCK ? threads : 1, (n + BLOCK - 1) / BLOCK, [&](intptr_t b) {
+				for (intptr_t i = b * BLOCK; i < std::min(n, (b + 1) * BLOCK); i++) add_row(i);
+			});
 		}
 	}
 	if (!(sum_w > 0.0)) return false;
@@ -12747,6 +12789,49 @@ static bool compute_grid_loo_without_draws(
 		share_i[ii] = acc_share[ii] / sum_w;
 		// Effective number of the reweighted points, relative to that of the points.
 		ess_i[ii] = std::exp(2.0 * acc_inv[ii] - acc_inv2[ii]) / ess_w;
+	}
+	// Rows left out (LooRowOut). Without an outlier the posterior of the residual SD can lie
+	// beyond the points of the rule, which cannot be reweighted to it: log p(y)
+	// − log p(y without the row) instead, the second by integrating again around
+	// the posterior without the row, most sensitive rows first.
+	auto sensitive = [&](size_t i, double least) {
+		return ess_i[i] < least || (lattice && acc_edge[i] - acc_inv[i] > LOO_EDGE_LOG);
+	};
+	std::vector<char> again((size_t) n, 0);
+	double again_se = 0.0, again_rows = 0.0;
+	if (row_out && row_out->value)
+	{
+		std::vector<intptr_t> rows;
+		for (intptr_t i = 0; i < n; i++)
+			if (sensitive((size_t) i, row_out->least)) rows.push_back(i);
+		std::stable_sort(rows.begin(), rows.end(), [&](intptr_t a, intptr_t b) { return ess_i[(size_t) a] < ess_i[(size_t) b]; });
+		if ((intptr_t) rows.size() > row_out->most) rows.resize((size_t) row_out->most);
+		const auto t_r = std::chrono::steady_clock::now();
+		const double se_full = !rows.empty() && row_out->begin ? row_out->begin() : 0.0;
+		if (!std::isfinite(se_full)) rows.clear();
+		std::vector<double> value(rows.size()), se(rows.size());
+		std::vector<char> ok(rows.size(), 0);
+		const bool over_rows = (intptr_t) rows.size() >= row_out->threads;
+		for_each_index(over_rows ? row_out->threads : 1, (intptr_t) rows.size(), [&](intptr_t a) {
+			const size_t aa = (size_t) a;
+			ok[aa] = row_out->value(rows[aa], acc_dist[(size_t) rows[aa]] / sum_w, over_rows ? 1 : row_out->threads, value[aa], se[aa]);
+		});
+		for (size_t a = 0; a < rows.size(); a++)
+		{
+			if (!ok[a]) continue;
+			const size_t ii = (size_t) rows[a];
+			if (diag)
+				std::fprintf(stderr, "PHON_DIAG_LOO again %ld: %.5f -> %.5f (se %.5f) ess %.4f\n", (long) ii + 1, loo_i[ii], value[a],
+				             se[a], ess_i[ii]);
+			loo_i[ii] = value[a];
+			again[ii] = 1;
+			again_rows += 1.0;
+			again_se += se[a] * se[a];
+		}
+		if (again_rows > 0) again_se = 2.0 * std::sqrt(again_se + again_rows * again_rows * se_full * se_full);
+		if (diag)
+			std::fprintf(stderr, "PHON_DIAG_LOO %ld rows integrated again (%ld asked) in %.3f s\n", (long) again_rows, (long) rows.size(),
+			             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_r).count());
 	}
 	// Sensitive rows. 1/p(y_i | y_g₋ᵢ, β, θ) grows exponentially with β where
 	// the model predicts y_i badly, and the points of the rule in β do not
@@ -12797,7 +12882,7 @@ static bool compute_grid_loo_without_draws(
 	{
 		const size_t ii = (size_t) i;
 		const bool far = !gaussian && std::abs(acc_dist[ii] / sum_w) > LOO_DIST_MAX;
-		if (ess_i[ii] < LOO_ESS_MIN || (far && !corrected[ii]) || (corrected[ii] && spread_i[ii] > LOO_SPREAD_MAX))
+		if ((!again[ii] && (row_out ? sensitive(ii, LOO_ESS_FLAG) : ess_i[ii] < LOO_ESS_MIN)) || (far && !corrected[ii]) || (corrected[ii] && spread_i[ii] > LOO_SPREAD_MAX))
 			model.loo_flagged[i] = 1.0;
 	}
 
@@ -12820,13 +12905,16 @@ static bool compute_grid_loo_without_draws(
 		LooBatches batches;
 		for (intptr_t i = 0; i < n; i++)
 		{
+			if (again[(size_t) i]) continue;
 			double r[B];
 			for (intptr_t b = 0; b < B; b++) r[b] = std::exp(batch_inv[(size_t) (i * B + b)] - acc_inv[(size_t) i]);
 			batches.add(r, batch_w);
 		}
 		error = batches.error();
 	}
-	write_loo_rows(model, lppd_i, pw_i, loo_i, draws ? &*draws : nullptr, error * source_error_factor(rule));
+	error *= source_error_factor(rule);
+	if (again_rows > 0) error = std::sqrt(error * error + again_se * again_se);
+	write_loo_rows(model, lppd_i, pw_i, loo_i, draws ? &*draws : nullptr, error);
 	return true;
 }
 
@@ -13302,7 +13390,7 @@ static HyperRuleOutput inla_hyper_rule_two(const HyperRuleEval &ev, const std::a
 	};
 
 	// ── The densities along the axes of each frame ──────────────
-	const intptr_t N = std::min<intptr_t>(256 + 128 * d, 1024);
+	const intptr_t N = ev.points > 0 ? ev.points : std::min<intptr_t>(256 + 128 * d, 1024);
 	const intptr_t n_t = (intptr_t) std::llround(0.3 * (double) N), n_a = N - n_t;
 	constexpr double T_DF = 5.0, T_SCALE = 1.6, T_SHARE = 0.3;
 	std::vector<AxisDensity> axes((size_t) (2 * d));
@@ -14168,6 +14256,127 @@ static std::array<RuleFrame, 2> two_frames(const Objective &obj, const SecondMod
 	        RuleFrame{second.star, hyper_rule_transform(H1, second.star, box), &second.coords, &lay}};
 }
 
+// ─────────────────────────────────────────────────────────────────
+// Rows left out (Gaussian response)
+// ─────────────────────────────────────────────────────────────────
+//
+// log p(y without row i) for LooRowOut: the data without the row, the same
+// priors and the same levels of the grouping factors (one without rows left
+// has its prior alone, which integrates to 1), the mode of θ and the rule of
+// the fit around it, for its integral only. Nothing is approximated but the
+// integral over θ, which has the accuracy of the log marginal likelihood.
+struct GaussianRowOut
+{
+	Matrix<double> X;
+	ColVector<double> y;
+	Eigen::VectorXd off;
+	std::vector<std::vector<intptr_t>> level;
+	std::vector<std::vector<double>> Z;
+	GroupLayout lay;
+	Eigen::Map<Matrix<double>> Xm;
+	Eigen::Map<ColVector<double>> ym;
+	GaussianCholObjective obj;
+
+	GaussianRowOut(const GaussianRowOut &) = delete;
+	GaussianRowOut(const GaussianCholObjective &full, intptr_t row)
+		: X(full.n - 1, full.p), y(full.n - 1), lay(full.lay), Xm(X.data(), full.n - 1, full.p), ym(y.data(), full.n - 1),
+		  obj{Xm, ym, lay, full.n - 1, full.p, full.n_chol, full.priors, full.coef_names, full.off_ptr ? &off : nullptr, full.use_reml}
+	{
+		const intptr_t m = full.n - 1;
+		if (full.off_ptr) off.resize(m);
+		level.resize((size_t) lay.G);
+		Z.resize((size_t) lay.G);
+		for (intptr_t g = 0; g < lay.G; g++)
+		{
+			level[(size_t) g].resize((size_t) m);
+			Z[(size_t) g].resize((size_t) (m * lay.q[g]));
+		}
+		for (intptr_t a = 0; a < m; a++)
+		{
+			const intptr_t i = a < row ? a : a + 1;
+			X.row(a) = full.Xm.row(i);
+			y[a] = full.ym[i];
+			if (full.off_ptr) off[a] = (*full.off_ptr)[i];
+			for (intptr_t g = 0; g < lay.G; g++)
+			{
+				level[(size_t) g][(size_t) a] = (*full.lay.group_indices[g])[(size_t) i];
+				for (intptr_t t = 0; t < lay.q[g]; t++) Z[(size_t) g][(size_t) (a * lay.q[g] + t)] = full.lay.Z(g, i, t);
+			}
+		}
+		for (intptr_t g = 0; g < lay.G; g++)
+		{
+			lay.group_indices[g] = &level[(size_t) g];
+			lay.Z_data[g] = Z[(size_t) g].data();
+		}
+		lay.n_obs = m;
+	}
+};
+
+// The target as a function of the coordinates of a frame, without the
+// Jacobian: the mode of θ searched in these coordinates (second_mode).
+struct FrameSearch
+{
+	const GaussianCholObjective &obj;
+	const CentredCoordinates &coords;
+	const GroupLayout &lay;
+	double eval(const Eigen::VectorXd &own) const { return obj.eval(coords.to_user(own, lay)); }
+};
+
+// log p(y) for the data of `obj`, by the rule around the mode found from
+// theta_star (with `second`, from the origins of its two frames), log σ moved
+// by `shift` at the start; search: false for the data of the fit, whose mode
+// theta_star is.
+static bool gaussian_log_integral(const GaussianCholObjective &obj, const Eigen::VectorXd &theta_star, const SecondMode *second,
+                                  double cost, bool search, double shift, int threads, double &log_ml, double &se)
+{
+	const intptr_t p = obj.p, s = obj.n_chol;
+	const GroupLayout &lay = obj.lay;
+	auto mode_of = [&](const auto &f, Eigen::VectorXd start) {
+		if (!search) return start;
+		Eigen::VectorXd moved = start;
+		moved[s] += shift;
+		if (f.eval(moved) < f.eval(start)) start = moved;
+		const NewtonResult r = robust_optimize(f, start);
+		return r.theta.allFinite() && f.eval(r.theta) <= f.eval(start) ? r.theta : start;
+	};
+	HyperRuleEval ev;
+	ev.point = [&](const Eigen::VectorXd &th, const GridPointResult *) { return eval_gaussian_grid_point(th, obj, p, false); };
+	ev.target = [&](const Eigen::VectorXd &th) { return obj.eval(th); };
+	ev.lane = [&obj, p]() {
+		std::shared_ptr<GaussianCholObjective> own(new GaussianCholObjective{
+		    obj.Xm, obj.ym, obj.lay, obj.n, obj.p, obj.n_chol, obj.priors, obj.coef_names, obj.off_ptr, obj.use_reml});
+		HyperRuleEval::Lane lane;
+		lane.point = [own, p](const Eigen::VectorXd &th, const GridPointResult *) { return eval_gaussian_grid_point(th, *own, p, false); };
+		lane.target = [own](const Eigen::VectorXd &th) { return own->eval(th); };
+		return lane;
+	};
+	ev.cost = cost;
+	ev.threads = threads;
+	ev.dense = false;
+	ev.points = loo_again_points(cost);
+	HyperRuleOutput rule;
+	if (second)
+	{
+		const Eigen::VectorXd regular = mode_of(obj, second->regular);
+		const Eigen::VectorXd star = mode_of(FrameSearch{obj, second->coords, lay}, second->star);
+		const FrameObjective<GaussianCholObjective> own{obj, second->coords, lay};
+		const Eigen::MatrixXd H0 = compute_fd_hessian(obj, regular), H1 = compute_fd_hessian(own, star);
+		const int best = obj.eval(second->coords.to_user(star, lay)) < obj.eval(regular) ? 1 : 0;
+		rule = inla_hyper_rule_two(ev, {RuleFrame{regular, hyper_rule_transform(H0, regular, nullptr), nullptr, &lay},
+		                                RuleFrame{star, hyper_rule_transform(H1, star, nullptr), &second->coords, &lay}},
+		                           best, second->apart, nullptr, p);
+	}
+	else
+	{
+		const Eigen::VectorXd star = mode_of(obj, theta_star);
+		const Eigen::MatrixXd H = compute_fd_hessian(obj, star);
+		rule = inla_hyper_rule(ev, star, hyper_rule_transform(H, star, nullptr), nullptr, p);
+	}
+	log_ml = rule.log_integral - rule.nlp_star;
+	se = rule.log_integral_se;
+	return std::isfinite(log_ml) && std::isfinite(se) && !rule.open && !rule.unsettled && rule.n_failed_bulk == 0;
+}
+
 static void inla_grid_integrate_gaussian(
 	Model &model,
 	const GaussianCholObjective &obj,
@@ -14275,11 +14484,47 @@ static void inla_grid_integrate_gaussian(
 
 	// ── 5. WAIC and LOO ─────────────────────────────────────────
 	// Without draws (exact given each point); the draws if a point has no
-	// moments of η.
+	// moments of η. The rows whose removal moves the posterior of θ beyond the
+	// points of the rule are integrated again (LooRowOut).
+	LooRowOut row_out;
+	double log_ml = rule.log_integral - rule.nlp_star;
+	if (std::isfinite(log_ml) && std::isfinite(rule.log_integral_se) && !rule.open && !rule.unsettled && n > 2)
+	{
+		row_out.threads = ev.threads;
+		row_out.least = rule.kind == 3 ? LOO_ESS_AGAIN_SAMPLED : LOO_ESS_AGAIN_LATTICE;
+		row_out.begin = [&]() {
+			// The integral of a lattice is precise enough as it is.
+			if (rule.kind != 3) return rule.log_integral_se;
+			double se = 0;
+			try
+			{
+				if (gaussian_log_integral(obj, theta_star, second, ev.cost, false, 0.0, ev.threads, log_ml, se)) return se;
+			}
+			catch (const std::exception &) {}
+			return std::numeric_limits<double>::infinity();
+		};
+		// Evaluations of the target per row, and the sums over the data.
+		const double evals = d == 2 ? 400.0 : (second ? 5.0 : 2.0) * (double) loo_again_points(ev.cost);
+		const double per_row = evals * (ev.cost + 5000.0) + 10.0 * (double) n * (double) ((p + 4) * (p + 4));
+		row_out.most = (intptr_t) std::max(LOO_AGAIN_NANOSECONDS / per_row, 1.0);
+		row_out.value = [&](intptr_t i, double dist, int threads, double &elpd, double &se) {
+			try
+			{
+				double without = 0;
+				const GaussianRowOut data(obj, i);
+				// The residual sum of squares falls by dist² σ².
+				const double shift = 0.5 * std::log(std::max(1.0 - dist * dist / (double) n, 0.05));
+				if (!gaussian_log_integral(data.obj, theta_star, second, ev.cost, true, shift, threads, without, se)) return false;
+				elpd = log_ml - without;
+				return std::isfinite(elpd);
+			}
+			catch (const std::exception &) { return false; }
+		};
+	}
 	if (lay.J_total > 0
 	    && compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, n_chol, String("gaussian"),
 	                                      [&](intptr_t k) { return eval_gaussian_grid_point(rule.theta[(size_t) k], obj, p); },
-	                                      nullptr, 1, &rule))
+	                                      nullptr, 1, &rule, &row_out))
 		return;
 	compute_grid_waic(model, rule.res, rule.w, rule.theta,
 	                   Xm, ym, n, p, n_chol,
@@ -15310,7 +15555,8 @@ bool waic_loo_one_re_term(Model &model, const std::vector<double> &w, const std:
 
 bool waic_loo_from_moments(Model &model, const std::vector<double> &w, std::vector<Eigen::VectorXd> eta_mean,
                            std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,
-                           const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y)
+                           const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y,
+                           const LooMoments &moments, int threads, const LooRowOut *row_out)
 {
 	const String &family = model.family;
 	if (!loo_without_draws(family)) return false;
@@ -15325,7 +15571,15 @@ bool waic_loo_from_moments(Model &model, const std::vector<double> &w, std::vect
 	}
 	ColVector<double> yy = y;
 	Eigen::Map<ColVector<double>> ym(yy.data(), yy.size());
-	return compute_grid_loo_without_draws(model, res, w, log_disp, ym, yy.size(), 0, family);
+	std::function<GridPointResult(intptr_t k)> refill;
+	if (moments)
+		refill = [&](intptr_t k) {
+			GridPointResult r;
+			moments(k, r.eta_mean, r.eta_var);
+			return r;
+		};
+	return compute_grid_loo_without_draws(model, res, w, log_disp, ym, yy.size(), 0, family, refill, nullptr, moments ? threads : 1,
+	                                      nullptr, row_out);
 }
 
 

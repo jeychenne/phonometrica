@@ -8,6 +8,8 @@ Release notes
 
 - **Plots.** Vowel charts can show density contours, the movement of diphthongs and changes across generations. Distributions can be displayed as ridgelines, and rates as a function of a numeric variable, such as speech rate. Means and rates can give the same weight to every speaker, and colors can represent a measurement. Plots can also have logarithmic or semitone axes, panels by two variables, several measurements, reference lines and notes, and the categories can be reordered. The data can be displayed behind the predictions of a model, and a script can put several figures on the same page. The manual has a new section with a gallery of plots: see :ref:`plots`.
 
+- **Bayesian linear models.** LOO-IC and WAIC are now exact in models without random effects or smooth terms, even if the data contain outliers. In mixed models and GAMs, LOO-IC is no longer too low if there are outliers.
+
 - **Bayesian mixed models.** LOO-IC and WAIC are more accurate in logistic and count models, and linear, logistic and Poisson models with many correlated random effects (e.g. several random slopes per speaker) can now be fitted reliably. See :ref:`bayesian-range`.
 
 - **Model comparison.** Phonometrica now asks before it refits models by maximum likelihood to compare them, since this can take time, and only refits them once. Comparing a GAM loaded from a saved analysis no longer closes the application. See :ref:`compare-reml`.
